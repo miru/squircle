@@ -255,7 +255,7 @@ ADR の代わりに、決めたことを背景、決定、結果の順に書く�
   - `scripts/build-macos-app.sh` が `swift build -c release` の実行ファイルから
     `target/Squircle.app` を作り、`actool` でアイコンをコンパイルし、この Mac 用に署名する。
     Xcode のプロジェクトは作らない（D13 のまま）
-  - バンドル ID は `io.github.miru.Squircle`（AI の選択。ユーザーに伝える）
+  - バンドル ID は `io.github.miru.Squircle`（AI の選択。ユーザーに伝え、変更の希望は無かった）
   - `swift run` で起動したときの Dock のアイコンは付けない（SwiftPM のリソースを使うと、
     バンドルの中での置き場所と署名が難しくなるため）
 - 結果：バンドルのアプリは `UserDefaults` の置き場所が変わるので、アプリ全体の設定は一度

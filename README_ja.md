@@ -108,8 +108,9 @@ open target/Squircle.app
 
 バンドルのアプリは、設定（言語、配色、フォント）を `swift run` のものとは別に持つため、
 最初の 1 回は既定値から始まります。保存したサーバーとパスワードは共通です。
-アイコンは Icon Composer のファイル `apps/macos/Icon/AppIcon.icon` です。2026-12-26 の
-時点で、このスクリプトとアイコンは Mac ではまだ試していません。
+アイコンは Icon Composer のファイル `apps/macos/Icon/AppIcon.icon` です。macOS 27.3 と
+Xcode 27.3 で、バンドルが作れて Dock にアイコンが表示されることをユーザーが確認しました
+（2026-12-26）。
 
 アプリが動く最も古い macOS は 14 です。同じ値を Rust のビルドにも渡しています
 （`MACOSX_DEPLOYMENT_TARGET`）。渡さないと、コアに含まれる C のオブジェクトすべてに

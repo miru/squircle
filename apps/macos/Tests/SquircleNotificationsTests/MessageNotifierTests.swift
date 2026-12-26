@@ -29,12 +29,14 @@ private func said(
 private final class Setup {
     var scope = NotificationScope.all
     var active = false
+    var keywords: [String] = []
     var posted: [MessageNotification] = []
     private(set) var notifier: MessageNotifier!
 
     init(serverName: String? = "Cafe") {
         notifier = MessageNotifier(
             scope: { [unowned self] in scope },
+            keywords: { [unowned self] in keywords },
             appIsActive: { [unowned self] in active },
             serverName: { $0 == cafe ? serverName : nil },
             post: { [unowned self] in posted.append($0) }
@@ -109,6 +111,63 @@ private final class Setup {
         setup.scope = .mentionsAndPrivate
         setup.notifier.received(said(), on: cafe)
         setup.notifier.received(said(mentionsUs: true), on: cafe)
+        #expect(setup.posted.count == 1)
+    }
+
+    @Test func aKeywordIsNotifiedOnceWithASoundEvenWhileTheAppIsInFront() {
+        let setup = Setup()
+        setup.keywords = ["deploy", "障害"]
+        setup.active = true
+        setup.notifier.received(said(text: "Deploy finished, 障害なし"), on: cafe)
+        #expect(setup.posted == [MessageNotification(
+            id: "\(cafe.uuidString)/#rust",
+            title: "#rust — Cafe",
+            body: "bob: Deploy finished, 障害なし",
+            playsSound: true,
+            server: cafe,
+            page: "#rust"
+        )])
+    }
+
+    @Test func aKeywordIsNotifiedOnceInTheBackgroundToo() {
+        let setup = Setup()
+        setup.keywords = ["deploy"]
+        setup.notifier.received(said(text: "deploy now", mentionsUs: true), on: cafe)
+        #expect(setup.posted.count == 1)
+        #expect(setup.posted.first?.playsSound == true)
+    }
+
+    @Test func aKeywordIsNotifiedWhenOtherNotificationsAreSwitchedOff() {
+        let setup = Setup()
+        setup.keywords = ["deploy"]
+        setup.scope = .off
+        setup.notifier.received(said(text: "time to deploy"), on: cafe)
+        setup.notifier.received(said(text: "something else"), on: cafe)
+        #expect(setup.posted.map(\.body) == ["bob: time to deploy"])
+    }
+
+    @Test func aKeywordInAnActionCounts() {
+        let setup = Setup()
+        setup.keywords = ["deploy"]
+        setup.active = true
+        setup.notifier.received(said(text: "starts the deploy", isAction: true), on: cafe)
+        #expect(setup.posted.map(\.body) == ["* bob starts the deploy"])
+    }
+
+    @Test func withoutAKeywordInItAMessageInFrontStaysSilent() {
+        let setup = Setup()
+        setup.keywords = ["deploy"]
+        setup.active = true
+        setup.notifier.received(said(text: "hello"), on: cafe)
+        #expect(setup.posted.isEmpty)
+    }
+
+    @Test func theKeywordsInForceAreReadForEveryMessage() {
+        let setup = Setup()
+        setup.active = true
+        setup.notifier.received(said(text: "deploy"), on: cafe)
+        setup.keywords = ["deploy"]
+        setup.notifier.received(said(text: "deploy"), on: cafe)
         #expect(setup.posted.count == 1)
     }
 }

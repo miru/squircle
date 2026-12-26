@@ -28,9 +28,12 @@ private func said(
 private func notifies(
     _ message: IncomingMessage,
     scope: NotificationScope = .all,
+    hasKeyword: Bool = false,
     appIsActive: Bool = false
 ) -> Bool {
-    NotificationPolicy.shouldNotify(message, scope: scope, appIsActive: appIsActive, now: now)
+    NotificationPolicy.shouldNotify(
+        message, scope: scope, hasKeyword: hasKeyword, appIsActive: appIsActive, now: now
+    )
 }
 
 @Suite struct NotificationPolicyTests {
@@ -72,5 +75,24 @@ private func notifies(
         #expect(notifies(said(secondsSinceWelcome: NotificationPolicy.quietAfterWelcome)))
         // Not welcomed at all: it cannot be told apart from a playback.
         #expect(!notifies(said(secondsSinceWelcome: nil)))
+    }
+
+    @Test func aKeywordNotifiesEvenWhileTheAppIsInFront() {
+        #expect(notifies(said(), hasKeyword: true, appIsActive: true))
+        #expect(notifies(said(in: "bob", isChannel: false), hasKeyword: true, appIsActive: true))
+    }
+
+    @Test func aKeywordNotifiesWhateverTheChoiceForOtherMessages() {
+        #expect(notifies(said(), scope: .mentionsAndPrivate, hasKeyword: true))
+        #expect(notifies(said(), scope: .off, hasKeyword: true))
+        #expect(notifies(said(), scope: .off, hasKeyword: true, appIsActive: true))
+    }
+
+    @Test func aKeywordInWhatABouncerPlaysBackDoesNotNotify() {
+        let old = now.addingTimeInterval(-NotificationPolicy.oldestLive - 1)
+        #expect(!notifies(said(sentAt: old), hasKeyword: true))
+        #expect(!notifies(said(sentAt: old), hasKeyword: true, appIsActive: true))
+        #expect(!notifies(said(secondsSinceWelcome: 0), hasKeyword: true, appIsActive: true))
+        #expect(!notifies(said(secondsSinceWelcome: nil), hasKeyword: true))
     }
 }

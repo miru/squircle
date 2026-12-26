@@ -25,19 +25,29 @@ let package = Package(
             name: "SquircleSession",
             dependencies: ["SquircleCore"]
         ),
+        // What the user chose for the whole app (language, colours, font),
+        // the app's texts in each language, and keeping the choices.
+        // Without any views.
+        .target(
+            name: "SquircleSettings"
+        ),
         // The views.
         .target(
             name: "SquircleUI",
-            dependencies: ["SquircleSession"]
+            dependencies: ["SquircleSession", "SquircleSettings"]
         ),
         // The app itself: only the entry point.
         .executableTarget(
             name: "Squircle",
-            dependencies: ["SquircleUI"]
+            dependencies: ["SquircleSettings", "SquircleUI"]
         ),
         .testTarget(
             name: "SquircleSessionTests",
             dependencies: ["SquircleSession", "SquircleCore"]
+        ),
+        .testTarget(
+            name: "SquircleSettingsTests",
+            dependencies: ["SquircleSettings"]
         ),
     ]
 )

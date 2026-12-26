@@ -1,5 +1,6 @@
 import AppKit
 import SquircleSession
+import SquircleSettings
 import SquircleUI
 import SwiftUI
 
@@ -7,11 +8,19 @@ import SwiftUI
 struct SquircleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = ConnectionModel()
+    /// What holds for the whole app. Read from the user's defaults.
+    @State private var settings = SettingsModel()
 
     var body: some Scene {
         // One connection, so one window.
         Window("Squircle", id: "main") {
             RootView(model: model)
+                .squircleSettings(settings)
+        }
+        // Opened from the app menu, or with Command-comma.
+        Settings {
+            SettingsView()
+                .squircleSettings(settings)
         }
     }
 }

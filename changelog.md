@@ -6,6 +6,12 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The macOS app has a settings window (Command-comma) for the whole app: the language of
+  the app's texts (same as macOS, English or Japanese), light or dark, a colour theme
+  (macOS colours, Paper, Ocean, Forest or Sakura), and the font, size and line spacing of
+  conversations. Changes apply at once and are saved in the user's defaults. The existing
+  screens are shown in the chosen language; messages written by the connection itself
+  (such as "Connecting to …") are still English only.
 - The connection form of the macOS app lets you choose the text encoding to send in and
   the one to read in (UTF-8, ISO-2022-JP, Shift_JIS, EUC-JP). Until now the app always
   used UTF-8, so Japanese on networks that use ISO-2022-JP was unreadable. A message that

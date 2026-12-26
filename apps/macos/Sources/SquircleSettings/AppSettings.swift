@@ -11,6 +11,11 @@ public struct AppSettings: Equatable, Sendable, Codable {
     /// The space, in points, that can be put between lines.
     public static let lineSpacingRange: ClosedRange<Double> = 0...12
 
+    /// The most characters a keyword can have.
+    public static let longestKeyword = 100
+    /// The most keywords that are kept.
+    public static let mostKeywords = 100
+
     /// The language of the app's own texts.
     public var language: LanguageChoice = .system
     /// Light or dark.
@@ -25,11 +30,14 @@ public struct AppSettings: Equatable, Sendable, Codable {
     public var lineSpacing: Double = 2
     /// Which messages notify while the app is not in front.
     public var notifications: NotificationScope = .all
+    /// Words to be told about: a message of somebody else that holds one
+    /// of them notifies with a sound, also while the app is in front.
+    public var keywords: [String] = []
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case language, appearance, theme, chatFont, chatFontSize, lineSpacing, notifications
+        case language, appearance, theme, chatFont, chatFontSize, lineSpacing, notifications, keywords
     }
 
     public init(from decoder: any Decoder) throws {
@@ -48,6 +56,8 @@ public struct AppSettings: Equatable, Sendable, Codable {
             ?? defaults.lineSpacing
         notifications = (try? values.decodeIfPresent(NotificationScope.self, forKey: .notifications))
             ?? defaults.notifications
+        keywords = (try? values.decodeIfPresent([String].self, forKey: .keywords))
+            ?? defaults.keywords
         self = normalized()
     }
 
@@ -62,6 +72,29 @@ public struct AppSettings: Equatable, Sendable, Codable {
         result.lineSpacing = Self.clamp(
             lineSpacing, to: Self.lineSpacingRange, otherwise: defaults.lineSpacing
         )
+        result.keywords = Self.tidied(keywords)
+        return result
+    }
+
+    /// The keywords without the space around them, without empty ones,
+    /// each once (whatever the letter case and the width of its
+    /// characters), and no more or longer than can be kept.
+    private static func tidied(_ keywords: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for keyword in keywords {
+            // A keyword is one line: a message never holds a line break.
+            let oneLine = keyword
+                .components(separatedBy: .newlines)
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespaces)
+            let kept = String(oneLine.prefix(longestKeyword)).trimmingCharacters(in: .whitespaces)
+            guard !kept.isEmpty else { continue }
+            let folded = kept.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+            guard seen.insert(folded).inserted else { continue }
+            result.append(kept)
+            if result.count == mostKeywords { break }
+        }
         return result
     }
 

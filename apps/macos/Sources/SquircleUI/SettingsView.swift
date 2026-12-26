@@ -54,6 +54,7 @@ private struct GeneralSettings: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            KeywordsSection()
             ResetRow()
         }
         .formStyle(.grouped)
@@ -73,6 +74,69 @@ private struct GeneralSettings: View {
             get: { model.settings.language },
             set: { value in model.update { $0.language = value } }
         )
+    }
+}
+
+/// The words the user wants to be told about: the list, and a field to
+/// add one.
+private struct KeywordsSection: View {
+    @Environment(SettingsModel.self) private var settings
+    @State private var draft = ""
+
+    var body: some View {
+        let strings = settings.strings
+        Section {
+            ForEach(settings.settings.keywords, id: \.self) { keyword in
+                HStack {
+                    Text(verbatim: keyword)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    Button {
+                        remove(keyword)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help(strings(.removeKeyword))
+                    .accessibilityLabel(strings(.removeKeyword))
+                }
+            }
+            HStack {
+                TextField(strings(.keywords), text: $draft, prompt: Text(strings(.keywordPrompt)))
+                    .labelsHidden()
+                    .onSubmit(add)
+                Button(strings(.add), action: add)
+                    .disabled(!canAdd)
+            }
+        } header: {
+            Text(strings(.keywords))
+        } footer: {
+            Text(strings(.keywordsNote))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Whether adding what is typed would change the list: not when it is
+    /// empty or already there.
+    private var canAdd: Bool {
+        var changed = settings.settings
+        changed.keywords.append(draft)
+        return changed.normalized().keywords != settings.settings.keywords
+    }
+
+    private func add() {
+        guard canAdd else { return }
+        let word = draft
+        settings.update { $0.keywords.append(word) }
+        draft = ""
+    }
+
+    private func remove(_ keyword: String) {
+        settings.update { $0.keywords.removeAll { $0 == keyword } }
     }
 }
 

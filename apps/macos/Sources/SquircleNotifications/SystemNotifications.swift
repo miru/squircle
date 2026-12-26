@@ -66,6 +66,19 @@ public final class SystemNotifications: NSObject, UNUserNotificationCenterDelega
         return UNNotificationRequest(identifier: notification.id, content: content, trigger: nil)
     }
 
+    // UNUserNotificationCenterDelegate. A notification arrives while the
+    // app is in front. Without this macOS shows and plays nothing then.
+    // Only a message with one of the user's keywords is posted while the
+    // app is in front (see `NotificationPolicy`), and that one is to be
+    // seen and heard.
+    public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
+    }
+
     // UNUserNotificationCenterDelegate. The user clicked a notification.
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,

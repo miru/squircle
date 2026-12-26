@@ -4,6 +4,17 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
+## 2026-12-27
+
+- The macOS app notifies of keywords. Add keywords in the settings (General): when
+  somebody else says something that contains one, the app shows a notification and plays a
+  sound, also while it is the frontmost app and when "Notify about" is set to nothing. A
+  keyword is found anywhere in a message (Japanese puts no spaces between words), whatever
+  the letter case and whether characters are full or half width. Your own messages do not
+  notify. One message gives one notification at most. What a bouncer plays back stays
+  silent by the same rules as for the other notifications. Up to 100 keywords of up to
+  100 characters each are kept.
+
 ## 2026-12-26
 
 - GitHub Actions is switched off while the repository is private, at the user's request:

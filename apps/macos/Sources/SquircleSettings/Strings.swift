@@ -68,6 +68,10 @@ public enum TextKey: CaseIterable, Sendable {
     case notificationsOff
     case notificationsNote
     case notificationsUnavailable
+    case keywords
+    case keywordPrompt
+    case keywordsNote
+    case removeKeyword
     case appearance
     case appearanceSystem
     case appearanceLight
@@ -287,6 +291,13 @@ public struct Strings: Equatable, Sendable {
         case .notificationsUnavailable:
             "Notifications need the app bundle (Squircle.app). "
                 + "Started with swift run, Squircle cannot send them."
+        case .keywords: "Keywords"
+        case .keywordPrompt: "A word to be told about"
+        case .keywordsNote:
+            "A message from somebody else that contains a keyword shows a notification "
+                + "and plays a sound, also while Squircle is the frontmost app and whatever "
+                + "is chosen above. Upper and lower case are treated as the same."
+        case .removeKeyword: "Remove this keyword"
         case .appearance: "Appearance"
         case .appearanceSystem: "Same as macOS"
         case .appearanceLight: "Light"
@@ -385,6 +396,13 @@ public struct Strings: Equatable, Sendable {
         case .notificationsUnavailable:
             "通知にはアプリのバンドル（Squircle.app）が必要です。"
                 + "swift run で起動した Squircle は通知を出せません。"
+        case .keywords: "キーワード"
+        case .keywordPrompt: "知らせてほしい言葉"
+        case .keywordsNote:
+            "ほかの人の発言にキーワードが含まれていると、通知を表示して音を鳴らします。"
+                + "Squircle が最前面にあるときも、上の設定で通知しないを選んでいるときも知らせます。"
+                + "大文字と小文字、全角と半角は区別しません。"
+        case .removeKeyword: "このキーワードを削除"
         case .appearance: "外観"
         case .appearanceSystem: "macOS と同じ"
         case .appearanceLight: "ライト"

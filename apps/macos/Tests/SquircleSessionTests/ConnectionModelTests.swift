@@ -301,6 +301,156 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(texts(model, in: "#rust") == ["alice joined"])
     }
 
+    @Test func joiningAChannelAsksTheServerAndShowsItsPage() async {
+        let (model, fake) = await modelInRust()
+        model.join("#swift")
+
+        #expect(fake.messages == ["JOIN #swift"])
+        // The page is there at once, and fainter until the server lets us in.
+        #expect(model.selected.name == "#swift")
+        #expect(model.selected.kind == .channel)
+        #expect(model.selected.isJoined == false)
+
+        model.onEvent(event: .channelJoined(channel: "#swift"))
+        #expect(await waitUntil { model.buffer(named: "#swift")?.isJoined == true })
+        #expect(model.buffers.map(\.name) == ["127.0.0.1", "#rust", "#swift"])
+    }
+
+    @Test func joiningBeforeTheWelcomeWaitsForIt() async {
+        let (model, fake) = connectedModel(joining: ["#rust"])
+        model.join("#swift")
+        // Asked for twice, in whatever letter case, it is joined once.
+        model.join("#SWIFT")
+        #expect(fake.messages.isEmpty)
+        #expect(model.selected.name == "#swift")
+
+        model.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil { fake.messages.count == 2 })
+        #expect(fake.messages == ["JOIN #rust", "JOIN #swift"])
+        // The page the user chose stays on screen.
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        model.onEvent(event: .channelJoined(channel: "#swift"))
+        #expect(await waitUntil { model.buffer(named: "#swift")?.isJoined == true })
+        #expect(model.selected.name == "#swift")
+    }
+
+    @Test func joiningWithoutAConnectionOnlyMakesThePage() {
+        let model = ConnectionModel(open: { _, _ in FakeConnection() })
+        model.join("#swift")
+        #expect(model.selected.name == "#swift")
+        #expect(model.selected.isJoined == false)
+        #expect(model.selected.lines.isEmpty)
+    }
+
+    @Test func aJoinThatCannotBeSentIsReportedOnThePage() async {
+        let (model, fake) = await modelInRust()
+        fake.failSends(with: Trouble(description: "the line is down"))
+        model.join("#swift")
+        #expect(texts(model, in: "#swift").last?.contains("the line is down") == true)
+        #expect(model.buffer(named: "#swift")?.lines.last?.kind == .error)
+    }
+
+    @Test func closingAChannelLeavesItAndRemovesItsPage() async {
+        let (model, fake) = await modelInRust()
+        model.select(BufferID(name: "#rust"))
+        model.close(BufferID(name: "#RUST"))
+
+        #expect(fake.messages == ["PART #rust"])
+        #expect(model.buffer(named: "#rust") == nil)
+        // The page next to it is shown instead.
+        #expect(model.selected.kind == .server)
+
+        // What still arrives until the server has let us go makes no new page.
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "anyone here?"))
+        model.onEvent(event: received(from: "alice", "PART", "#rust"))
+        model.onEvent(event: .channelLeft(channel: "#rust"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "alice", "hello"))
+        #expect(await waitUntil { model.buffer(named: "bob") != nil })
+        #expect(model.buffer(named: "#rust") == nil)
+    }
+
+    @Test func aClosedChannelCanBeJoinedAgain() async {
+        let (model, fake) = await modelInRust()
+        model.close(BufferID(name: "#rust"))
+        model.join("#rust")
+        #expect(fake.messages == ["PART #rust", "JOIN #rust"])
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "welcome back"))
+        #expect(await waitUntil { texts(model, in: "#rust") == ["<bob> welcome back"] })
+        #expect(model.buffer(named: "#rust")?.isJoined == true)
+        #expect(fake.messages.count == 2)
+    }
+
+    @Test func closingAChannelWeAreNotInSendsNothing() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: .channelLeft(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == false })
+        model.close(BufferID(name: "#rust"))
+        #expect(fake.messages.isEmpty)
+        #expect(model.buffer(named: "#rust") == nil)
+    }
+
+    @Test func closingAConversationOnlyRemovesItsPage() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "alice", "hello"))
+        #expect(await waitUntil { model.buffer(named: "bob") != nil })
+        model.close(BufferID(name: "bob"))
+        #expect(fake.messages.isEmpty)
+        #expect(model.buffer(named: "bob") == nil)
+
+        // The next thing said opens it again.
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "alice", "still there?"))
+        #expect(await waitUntil { texts(model, in: "bob") == ["<bob> still there?"] })
+    }
+
+    @Test func theServersPageCannotBeClosed() async {
+        let (model, fake) = await modelInRust()
+        model.close(.server)
+        #expect(model.buffers.count == 2)
+        #expect(fake.messages.isEmpty)
+    }
+
+    @Test func aChannelClosedWhileTheConnectionIsDownIsLeftWhenWeGetBackIn() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: .connectionLost(
+            reason: .connectionLost,
+            description: "reset",
+            retryInSeconds: 5
+        ))
+        #expect(await waitUntil { model.phase == .waitingToReconnect(reason: "reset") })
+        // There is no server to tell.
+        model.close(BufferID(name: "#rust"))
+        #expect(fake.messages.isEmpty)
+        #expect(model.buffer(named: "#rust") == nil)
+
+        // The core, or a bouncer, takes us back into the channel.
+        model.onEvent(event: .reconnecting)
+        model.onEvent(event: .registered(nick: "alice"))
+        model.onEvent(event: received(from: "alice", "JOIN", "#rust"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { fake.messages == ["PART #rust"] })
+        #expect(model.buffer(named: "#rust") == nil)
+
+        // Once out, the channel is no longer watched for.
+        model.onEvent(event: received(from: "alice", "PART", "#rust"))
+        model.onEvent(event: .channelLeft(channel: "#rust"))
+        model.onEvent(event: received(from: "alice", "JOIN", "#rust"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == true })
+        #expect(fake.messages == ["PART #rust"])
+    }
+
+    @Test func joinTypedAsACommandBringsAClosedChannelBack() async {
+        let (model, fake) = await modelInRust()
+        model.close(BufferID(name: "#rust"))
+        model.submit("/join #rust")
+        model.onEvent(event: received(from: "alice", "JOIN", "#rust"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == true })
+        #expect(fake.messages == ["PART #rust"])
+        #expect(fake.lines == ["join #rust"])
+    }
+
     @Test func aNewNicknameIsUsedFromThenOn() async throws {
         let (model, fake) = await modelInRust()
         let rust = try #require(model.buffer(named: "#rust"))

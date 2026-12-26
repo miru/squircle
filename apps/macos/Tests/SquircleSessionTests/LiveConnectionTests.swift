@@ -11,7 +11,10 @@ func theRealCoreConnectsJoinsSendsAndQuits() async throws {
     model.connect(settings: settings(port: server.port), joining: "#rust")
 
     #expect(await waitUntil { model.phase == .registered(nick: "alice") })
-    #expect(model.target == "#rust")
+    // The stand-in never confirms the JOIN, so choose where to speak by
+    // hand, the way a user would open a conversation.
+    model.openConversation(with: "#rust")
+    #expect(model.selected.name == "#rust")
 
     model.submit("hello from the app")
     model.disconnect()
@@ -27,5 +30,5 @@ func theRealCoreConnectsJoinsSendsAndQuits() async throws {
     #expect(sent.contains("JOIN #rust"))
     #expect(sent.contains("PRIVMSG #rust :hello from the app"))
     #expect(sent.last?.hasPrefix("QUIT") == true)
-    #expect(model.lines.map(\.text).contains("Welcome"))
+    #expect(model.buffers.first?.lines.map(\.text).contains("Welcome") == true)
 }

@@ -3,8 +3,10 @@ import SquircleCore
 
 /// What one connection shows on screen and accepts from the user.
 ///
-/// The core reports events on a thread of its own. The model passes each
-/// one through a stream to the main actor, which keeps them in order.
+/// What happens is kept on pages: one for the server, one for each
+/// channel and one for each conversation with a person. The core reports
+/// events on a thread of its own; the model passes each one through a
+/// stream to the main actor, which keeps them in order.
 @MainActor
 @Observable
 public final class ConnectionModel: IrcConnectionListener {
@@ -21,24 +23,38 @@ public final class ConnectionModel: IrcConnectionListener {
     }
 
     public private(set) var phase: Phase = .idle
-    public private(set) var lines: [ChatLine] = []
-    /// Where plain text goes: a channel or a nickname.
-    public var target = ""
+    /// The pages, the server's first and the others in the order they
+    /// first appeared.
+    public private(set) var buffers: [Buffer] = [
+        Buffer(id: .server, kind: .server, name: "Server"),
+    ]
+    /// The page being read. What the user types is said there.
+    public private(set) var selectedID: BufferID = .server
 
     @ObservationIgnored private let open: ConnectionOpener
+    @ObservationIgnored private let linesKeptPerBuffer: Int
     @ObservationIgnored private var connection: (any ConnectionHandle)?
     @ObservationIgnored private var pump: Task<Void, Never>?
     @ObservationIgnored private nonisolated let events: AsyncStream<ConnectionEvent>.Continuation
     /// Our nickname: the one asked for, then the one the server gave us.
     @ObservationIgnored private var nick = ""
-    /// The channel to join once the server welcomes us.
+    /// The channel to join once the server welcomes us, and then to show.
     @ObservationIgnored private var channelToJoin: String?
+    @ObservationIgnored private var channelToShow: BufferID?
     @ObservationIgnored private var nextLineID = 0
 
-    public init(open: @escaping ConnectionOpener = { settings, listener in
-        try IrcConnection.open(settings: settings, listener: listener)
-    }) {
+    /// - Parameters:
+    ///   - open: Opens the connection. Tests pass a stand-in.
+    ///   - linesKeptPerBuffer: How many lines a page keeps; older ones are
+    ///     dropped, so that a long session does not grow without end.
+    public init(
+        open: @escaping ConnectionOpener = { settings, listener in
+            try IrcConnection.open(settings: settings, listener: listener)
+        },
+        linesKeptPerBuffer: Int = 5000
+    ) {
         self.open = open
+        self.linesKeptPerBuffer = max(1, linesKeptPerBuffer)
         let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
         events = continuation
         pump = Task { [weak self] in
@@ -52,6 +68,32 @@ public final class ConnectionModel: IrcConnectionListener {
         events.finish()
     }
 
+    /// The page being read.
+    public var selected: Buffer {
+        buffers.first { $0.id == selectedID } ?? buffers[0]
+    }
+
+    /// The page of this channel or person, whatever the letter case.
+    public func buffer(named name: String) -> Buffer? {
+        let id = BufferID(name: name)
+        return buffers.first { $0.id == id }
+    }
+
+    /// Shows a page and marks it as read. Does nothing for a page that
+    /// does not exist.
+    public func select(_ id: BufferID) {
+        guard let slot = position(of: id) else { return }
+        selectedID = id
+        buffers[slot].unread = 0
+    }
+
+    /// Shows the page of a channel or person, making it if need be.
+    public func openConversation(with name: String) {
+        let cleaned = name.trimmed
+        guard !cleaned.isEmpty else { return }
+        select(buffers[ensureBuffer(named: cleaned)].id)
+    }
+
     /// Opens a connection. `channel` is joined once the server welcomes us.
     /// Does nothing while a connection is already open.
     public func connect(settings: ConnectionSettings, joining channel: String?) {
@@ -59,27 +101,32 @@ public final class ConnectionModel: IrcConnectionListener {
         phase = .connecting
         nick = settings.nick
         channelToJoin = channel
-        add(.status, "Connecting to \(settings.host):\(settings.port)")
+        channelToShow = nil
+        buffers[0].name = settings.host
+        add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
         do {
             connection = try open(settings, self)
         } catch {
             let reason = String(describing: error)
             phase = .disconnected(reason: reason)
-            add(.error, "Could not connect: \(reason)")
+            add(.error, "Could not connect: \(reason)", to: .server)
         }
     }
 
-    /// Takes a line typed by the user: a command after a slash, or text for
-    /// the current target.
+    /// Takes a line typed by the user: a command after a slash, or text to
+    /// say on the page being read.
     public func submit(_ input: String) {
+        let page = selected
+        let target = page.kind == .server ? "" : page.name
         guard let outgoing = InputParser.parse(input, target: target) else { return }
         guard let connection else {
-            add(.error, "Not connected.")
+            add(.error, "Not connected.", to: page.id)
             return
         }
         do {
             switch outgoing {
             case .raw(let line):
+                // Not shown: a command can carry a password.
                 try connection.sendRaw(line: line)
             case .message(let destination, let text):
                 try connection.send(message: IrcMessage(
@@ -89,12 +136,16 @@ public final class ConnectionModel: IrcConnectionListener {
                     params: [destination, text]
                 ))
                 // The server does not send our own words back to us.
-                add(.message, MessageFormatter.said(by: nick, to: destination, text))
+                add(.message, "<\(nick)> \(text)", to: page.id)
             case .missingTarget:
-                add(.error, "Nowhere to send this: join a channel or choose a target first.")
+                add(
+                    .error,
+                    "Choose a channel on the left to speak in, or type /join #channel.",
+                    to: page.id
+                )
             }
         } catch {
-            add(.error, "Could not send: \(String(describing: error))")
+            add(.error, "Could not send: \(String(describing: error))", to: page.id)
         }
     }
 
@@ -111,36 +162,75 @@ public final class ConnectionModel: IrcConnectionListener {
     private func apply(_ event: ConnectionEvent) {
         switch event {
         case .connected:
-            add(.status, "Connected")
+            add(.status, "Connected", to: .server)
         case .received(let message):
-            if let text = MessageFormatter.describe(message) {
-                add(.message, text)
-            }
+            show(message)
         case .registered(let given):
             nick = given
             phase = .registered(nick: given)
-            add(.status, "Registered as \(given)")
+            add(.status, "Registered as \(given)", to: .server)
             joinChannelAskedFor()
         case .loggedIn(let account):
-            add(.status, "Logged in as \(account)")
+            add(.status, "Logged in as \(account)", to: .server)
         case .authenticationFailed(let reason):
-            add(.error, "Logging in failed: \(reason)")
+            add(.error, "Logging in failed: \(reason)", to: .server)
         case .nickRejected(let rejected, let trying):
             if let trying {
-                add(.status, "The nickname \(rejected) was refused; trying \(trying)")
+                add(.status, "The nickname \(rejected) was refused; trying \(trying)", to: .server)
             } else {
-                add(.error, "The nickname \(rejected) was refused and there is no other to try")
+                add(
+                    .error,
+                    "The nickname \(rejected) was refused and there is no other to try",
+                    to: .server
+                )
             }
         case .serverError(let text):
-            add(.error, "The server reported an error: \(text)")
+            add(.error, "The server reported an error: \(text)", to: .server)
         case .unusableLine(let description):
-            add(.error, "A line from the server could not be used: \(description)")
+            add(.error, "A line from the server could not be used: \(description)", to: .server)
         case .sendFailed(_, let description):
-            add(.error, "Could not send: \(description)")
+            // The message itself is not shown: it can carry a password.
+            add(.error, "Could not send: \(description)", to: .server)
+        case .channelJoined(let channel):
+            let slot = ensureBuffer(named: channel)
+            buffers[slot].isJoined = true
+            if buffers[slot].id == channelToShow {
+                channelToShow = nil
+                select(buffers[slot].id)
+            }
+        case .channelLeft(let channel):
+            if let slot = position(of: BufferID(name: channel)) {
+                buffers[slot].isJoined = false
+            }
+        case .topicChanged(let channel, let topic):
+            buffers[ensureBuffer(named: channel)].topic = topic
+        case .nickChanged(let given):
+            nick = given
+            if case .registered = phase {
+                phase = .registered(nick: given)
+            }
+            add(.status, "You are now known as \(given)", to: .server)
         case .disconnected(_, let description):
             connection = nil
             phase = .disconnected(reason: description)
-            add(.status, "Disconnected: \(description)")
+            for slot in buffers.indices {
+                buffers[slot].isJoined = false
+            }
+            add(.status, "Disconnected: \(description)", to: .server)
+        }
+    }
+
+    private func show(_ message: IrcMessage) {
+        guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
+        switch routed.destination {
+        case .server:
+            add(routed.kind, routed.text, to: .server)
+        case .buffer(let name):
+            let slot = ensureBuffer(named: name)
+            add(routed.kind, routed.text, to: buffers[slot].id)
+            if routed.kind == .message, buffers[slot].id != selectedID {
+                buffers[slot].unread += 1
+            }
         }
     }
 
@@ -154,14 +244,35 @@ public final class ConnectionModel: IrcConnectionListener {
                 command: "JOIN",
                 params: [channel]
             ))
-            target = channel
+            channelToShow = BufferID(name: channel)
         } catch {
-            add(.error, "Could not join \(channel): \(String(describing: error))")
+            add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
         }
     }
 
-    private func add(_ kind: ChatLine.Kind, _ text: String) {
-        lines.append(ChatLine(id: nextLineID, kind: kind, text: text))
+    private func position(of id: BufferID) -> Int? {
+        buffers.firstIndex { $0.id == id }
+    }
+
+    /// The position of the page for this channel or person, which is made
+    /// when it does not exist yet.
+    private func ensureBuffer(named name: String) -> Int {
+        let id = BufferID(name: name)
+        if let existing = position(of: id) {
+            return existing
+        }
+        let kind: Buffer.Kind = MessageRouter.isChannel(name) ? .channel : .query
+        buffers.append(Buffer(id: id, kind: kind, name: name))
+        return buffers.count - 1
+    }
+
+    private func add(_ kind: ChatLine.Kind, _ text: String, to id: BufferID) {
+        let slot = position(of: id) ?? 0
+        buffers[slot].lines.append(ChatLine(id: nextLineID, kind: kind, text: text))
         nextLineID += 1
+        let excess = buffers[slot].lines.count - linesKeptPerBuffer
+        if excess > 0 {
+            buffers[slot].lines.removeFirst(excess)
+        }
     }
 }

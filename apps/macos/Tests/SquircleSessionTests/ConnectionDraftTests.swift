@@ -49,6 +49,18 @@ import Testing
         #expect(draft.settings() == nil)
     }
 
+    @Test func theServerPasswordIsPassedOnAsTyped() throws {
+        var draft = ConnectionDraft()
+        draft.host = "irc.example.net"
+        draft.nick = "alice"
+        #expect(draft.settings()?.serverPassword == nil)
+
+        // A password is never trimmed or changed: spaces can be part of it.
+        draft.serverPassword = " alice/libera:pass word "
+        let settings = try #require(draft.settings())
+        #expect(settings.serverPassword == " alice/libera:pass word ")
+    }
+
     @Test func anEmptyChannelMeansJoinNothing() {
         var draft = ConnectionDraft()
         #expect(draft.channelToJoin == nil)

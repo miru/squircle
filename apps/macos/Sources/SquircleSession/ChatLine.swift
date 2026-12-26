@@ -1,9 +1,12 @@
-/// One line in the list of what has happened on a connection.
+/// One line in the list of what has happened on a page.
 public struct ChatLine: Identifiable, Equatable, Sendable {
     /// What a line is, so that it can be drawn accordingly.
     public enum Kind: Equatable, Sendable {
-        /// Something from the server or from someone on it.
+        /// Something said, or a reply from the server.
         case message
+        /// Something that happened in a channel: someone joined or left,
+        /// the topic or a mode changed.
+        case event
         /// Something the app says about the connection.
         case status
         /// Something that went wrong.

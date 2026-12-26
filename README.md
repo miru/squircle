@@ -20,7 +20,7 @@ below it. Replacing one part therefore does not ripple into the others.
 | `squircle-client` | Registration, capability negotiation, SASL authentication, channel and member state, reconnection policy. No I/O | Partly implemented (registration, capability negotiation, SASL authentication, channel and member state; no reconnection policy yet) |
 | `squircle-engine` | Runs the state machine over a connection; accepts commands and reports events | Implemented |
 | `squircle-store` | Storage for settings and logs | Planned |
-| `squircle-ffi` | The API exposed to user interfaces; the boundary called from Swift and C# (bindings generated with UniFFI) | Implemented (use from Swift verified on macOS; C# not started) |
+| `squircle-ffi` | The API exposed to user interfaces; the boundary called from Swift and C# (bindings generated with UniFFI) | Implemented (use from Swift verified on macOS; who is in a channel is not exposed yet; C# not started) |
 
 ```
 crates/       The Rust core (the crates in the table above)

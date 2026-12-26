@@ -19,7 +19,7 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | `squircle-client` | 接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 一部実装済み（接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理。再接続の方針は未実装） |
 | `squircle-engine` | 接続と状態機械をつないで実行し、命令の受け口と出来事の通知を提供 | 実装済み |
 | `squircle-store` | 設定とログの保存 | 予定 |
-| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Swift からの利用を macOS で確認済み。C# は未着手） |
+| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Swift からの利用を macOS で確認済み。チャンネルの参加者はまだ公開していない。C# は未着手） |
 
 ```
 crates/       Rust のコア（上の表のクレート）

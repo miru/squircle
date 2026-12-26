@@ -11,17 +11,31 @@ private func connectedModel(joining channel: String? = nil) -> (ConnectionModel,
     return (model, fake)
 }
 
+/// A model that the server has welcomed as `alice` and that is in `#rust`.
 @MainActor
-private func texts(_ model: ConnectionModel) -> [String] {
-    model.lines.map(\.text)
+private func modelInRust() async -> (ConnectionModel, FakeConnection) {
+    let (model, fake) = connectedModel()
+    model.onEvent(event: .registered(nick: "alice"))
+    model.onEvent(event: received(from: "alice", "JOIN", "#rust"))
+    model.onEvent(event: .channelJoined(channel: "#rust"))
+    _ = await waitUntil { model.buffer(named: "#rust")?.isJoined == true }
+    return (model, fake)
+}
+
+@MainActor
+private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String] {
+    let buffer = name.map { model.buffer(named: $0) } ?? model.buffers.first
+    return buffer?.lines.map(\.text) ?? []
 }
 
 @Suite @MainActor struct ConnectionModelTests {
-    @Test func startsIdleAndEmpty() {
+    @Test func startsIdleWithOnlyTheServerPage() {
         let model = ConnectionModel(open: { _, _ in FakeConnection() })
         #expect(model.phase == .idle)
-        #expect(model.lines.isEmpty)
-        #expect(model.target == "")
+        #expect(model.buffers.count == 1)
+        #expect(model.buffers.first?.kind == .server)
+        #expect(model.buffers.first?.lines.isEmpty == true)
+        #expect(model.selected.kind == .server)
     }
 
     @Test func connectingOpensTheConnectionWithTheSettings() {
@@ -36,6 +50,8 @@ private func texts(_ model: ConnectionModel) -> [String] {
         #expect(recorder.opened.count == 1)
         #expect(recorder.opened.first?.port == 6697)
         #expect(texts(model) == ["Connecting to 127.0.0.1:6697"])
+        // The server page takes the server's name.
+        #expect(model.buffers.first?.name == "127.0.0.1")
 
         // A second request while one is open does nothing.
         model.connect(settings: settings(), joining: nil)
@@ -52,19 +68,38 @@ private func texts(_ model: ConnectionModel) -> [String] {
             Issue.record("expected disconnected, got \(model.phase)")
             return
         }
-        #expect(model.lines.last?.kind == .error)
-        #expect(model.lines.last?.text.contains("the host is empty") == true)
+        #expect(model.buffers.first?.lines.last?.kind == .error)
+        #expect(texts(model).last?.contains("the host is empty") == true)
     }
 
-    @Test func registrationJoinsTheChannelAndMakesItTheTarget() async {
+    @Test func thePasswordNeverAppearsInWhatIsShown() async {
+        let fake = FakeConnection()
+        let model = ConnectionModel(open: { _, _ in fake })
+        var withPassword = settings()
+        withPassword.serverPassword = "alice:sesame"
+        model.connect(settings: withPassword, joining: nil)
+        model.submit("/PASS alice:sesame")
+        model.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil { model.phase == .registered(nick: "alice") })
+
+        #expect(fake.lines == ["PASS alice:sesame"])
+        for buffer in model.buffers {
+            #expect(!buffer.lines.contains { $0.text.contains("sesame") })
+        }
+    }
+
+    @Test func registrationJoinsTheChannelAskedFor() async {
         let (model, fake) = connectedModel(joining: "#rust")
         model.onEvent(event: .connected)
         model.onEvent(event: .registered(nick: "alice_"))
 
         #expect(await waitUntil { model.phase == .registered(nick: "alice_") })
         #expect(fake.messages == ["JOIN #rust"])
-        #expect(model.target == "#rust")
         #expect(texts(model).contains("Registered as alice_"))
+
+        // Once the server confirms, the channel asked for is shown.
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { model.selected.name == "#rust" })
     }
 
     @Test func registrationWithoutAChannelJoinsNothing() async {
@@ -73,38 +108,88 @@ private func texts(_ model: ConnectionModel) -> [String] {
 
         #expect(await waitUntil { model.phase == .registered(nick: "alice") })
         #expect(fake.messages.isEmpty)
-        #expect(model.target == "")
+        #expect(model.selected.kind == .server)
     }
 
-    @Test func receivedMessagesAreShownInOrder() async {
+    @Test func joinedChannelsAreListedInTheOrderTheyCame() async {
         let (model, _) = connectedModel()
-        model.onEvent(event: received(from: "srv", "001", "alice", "Welcome"))
-        model.onEvent(event: received(from: "srv", "PING", "x"))
-        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "hello"))
-        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "anyone?"))
+        model.onEvent(event: .registered(nick: "alice"))
+        // A bouncer joins us to everything at once.
+        for channel in ["#rust", "#Go", "#swift"] {
+            model.onEvent(event: received(from: "alice", "JOIN", channel))
+            model.onEvent(event: .channelJoined(channel: channel))
+        }
 
-        #expect(await waitUntil { model.lines.count == 4 })
-        #expect(texts(model) == [
-            "Connecting to 127.0.0.1:6667",
-            "Welcome",
-            "[#rust] <bob> hello",
-            "[#rust] <bob> anyone?",
-        ])
-        #expect(model.lines.map(\.kind) == [.status, .message, .message, .message])
-        // Every line can be told apart, so a list can show them.
-        #expect(Set(model.lines.map(\.id)).count == 4)
+        #expect(await waitUntil { model.buffers.count == 4 })
+        #expect(model.buffers.map(\.name) == ["127.0.0.1", "#rust", "#Go", "#swift"])
+        #expect(model.buffers.dropFirst().allSatisfy { $0.kind == .channel && $0.isJoined })
+        // Nothing was asked for, so the selection stays where it was.
+        #expect(model.selected.kind == .server)
+        // Names are found whatever their letter case.
+        #expect(model.buffer(named: "#GO")?.name == "#Go")
+        #expect(texts(model, in: "#go") == ["alice joined"])
     }
 
-    @Test func plainTextIsSentToTheTargetAndShown() async {
-        let (model, fake) = connectedModel(joining: "#rust")
-        model.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil { model.target == "#rust" })
+    @Test func messagesGoToTheirOwnPages() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "srv", "372", "alice", "- Message of the day"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "hello"))
+        model.onEvent(event: received(from: "srv", "PING", "x"))
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "psst"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#RUST", "anyone?"))
+
+        #expect(await waitUntil { model.buffer(named: "#rust")?.lines.count == 3 })
+        #expect(texts(model, in: "#rust") == ["alice joined", "<bob> hello", "<bob> anyone?"])
+        #expect(texts(model, in: "carol") == ["<carol> psst"])
+        #expect(model.buffer(named: "carol")?.kind == .query)
+        #expect(texts(model).last == "- Message of the day")
+        #expect(model.buffers.map(\.name) == ["127.0.0.1", "#rust", "carol"])
+
+        // Every line can be told apart, so a list can show them.
+        let ids = model.buffers.flatMap { $0.lines.map(\.id) }
+        #expect(Set(ids).count == ids.count)
+    }
+
+    @Test func pagesNotBeingReadCountWhatArrives() async throws {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "one"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "two"))
+        // What people say is counted; our own arrival is not.
+        #expect(await waitUntil { model.buffer(named: "#rust")?.unread == 2 })
+
+        // Reading a page clears its count, and what arrives while it is
+        // being read is not counted.
+        let rust = try #require(model.buffer(named: "#rust"))
+        model.select(rust.id)
+        #expect(model.selected.name == "#rust")
+        #expect(model.buffer(named: "#rust")?.unread == 0)
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "three"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.lines.count == 4 })
+        #expect(model.buffer(named: "#rust")?.unread == 0)
+
+        // A page that does not exist cannot be selected.
+        model.select(BufferID(name: "#nowhere"))
+        #expect(model.selected.name == "#rust")
+    }
+
+    @Test func plainTextIsSaidOnThePageBeingRead() async throws {
+        let (model, fake) = await modelInRust()
+        let rust = try #require(model.buffer(named: "#rust"))
+        model.select(rust.id)
 
         model.submit("hello there")
 
-        #expect(fake.messages == ["JOIN #rust", "PRIVMSG #rust hello there"])
-        #expect(model.lines.last?.text == "[#rust] <alice> hello there")
-        #expect(model.lines.last?.kind == .message)
+        #expect(fake.messages == ["PRIVMSG #rust hello there"])
+        #expect(texts(model, in: "#rust").last == "<alice> hello there")
+        #expect(model.buffer(named: "#rust")?.lines.last?.kind == .message)
+    }
+
+    @Test func plainTextOnTheServerPageIsNotSent() async {
+        let (model, fake) = await modelInRust()
+        model.submit("hello?")
+        #expect(fake.messages.isEmpty)
+        #expect(fake.lines.isEmpty)
+        #expect(model.buffers.first?.lines.last?.kind == .error)
     }
 
     @Test func aSlashSendsACommandAsTyped() {
@@ -114,32 +199,53 @@ private func texts(_ model: ConnectionModel) -> [String] {
         #expect(fake.messages.isEmpty)
     }
 
-    @Test func textWithoutATargetIsNotSent() {
-        let (model, fake) = connectedModel()
-        model.submit("hello?")
-        #expect(fake.messages.isEmpty)
-        #expect(fake.lines.isEmpty)
-        #expect(model.lines.last?.kind == .error)
-    }
-
     @Test func nothingIsSentWithoutAConnection() {
         let model = ConnectionModel(open: { _, _ in FakeConnection() })
         model.submit("hello")
         model.submit("/join #rust")
-        #expect(model.lines.last?.kind == .error)
-        #expect(model.lines.count == 2)
+        #expect(model.buffers.first?.lines.count == 2)
+        #expect(model.buffers.first?.lines.allSatisfy { $0.kind == .error } == true)
     }
 
-    @Test func aSendThatFailsIsReported() {
-        let (model, fake) = connectedModel()
-        model.target = "#rust"
+    @Test func aSendThatFailsIsReportedWhereItWasTyped() async throws {
+        let (model, fake) = await modelInRust()
+        let rust = try #require(model.buffer(named: "#rust"))
+        model.select(rust.id)
         fake.failSends(with: Trouble(description: "the line is down"))
 
         model.submit("hello")
 
-        #expect(model.lines.last?.kind == .error)
+        #expect(model.buffer(named: "#rust")?.lines.last?.kind == .error)
         // What was not sent is not shown as said.
-        #expect(!texts(model).contains("[#rust] <alice> hello"))
+        #expect(!texts(model, in: "#rust").contains("<alice> hello"))
+    }
+
+    @Test func topicsAreKeptWithTheirChannel() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: .topicChanged(channel: "#rust", topic: "Fearless concurrency"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.topic == "Fearless concurrency" })
+
+        model.onEvent(event: .topicChanged(channel: "#rust", topic: nil))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.topic == nil })
+    }
+
+    @Test func leavingAChannelKeepsItsPage() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: .channelLeft(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == false })
+        #expect(texts(model, in: "#rust") == ["alice joined"])
+    }
+
+    @Test func aNewNicknameIsUsedFromThenOn() async throws {
+        let (model, fake) = await modelInRust()
+        let rust = try #require(model.buffer(named: "#rust"))
+        model.select(rust.id)
+        model.onEvent(event: .nickChanged(nick: "alicia"))
+        #expect(await waitUntil { model.phase == .registered(nick: "alicia") })
+
+        model.submit("still me")
+        #expect(fake.messages == ["PRIVMSG #rust still me"])
+        #expect(texts(model, in: "#rust").last == "<alicia> still me")
     }
 
     @Test func troubleFromTheCoreIsShownAsErrors() async {
@@ -148,9 +254,20 @@ private func texts(_ model: ConnectionModel) -> [String] {
         model.onEvent(event: .unusableLine(description: "too long"))
         model.onEvent(event: .authenticationFailed(reason: .rejected))
 
-        #expect(await waitUntil { model.lines.count == 4 })
-        #expect(model.lines.dropFirst().allSatisfy { $0.kind == .error })
+        #expect(await waitUntil { model.buffers.first?.lines.count == 4 })
+        #expect(model.buffers.first?.lines.dropFirst().allSatisfy { $0.kind == .error } == true)
         #expect(texts(model).contains { $0.contains("Closing link") })
+    }
+
+    @Test func aPageKeepsOnlyItsLatestLines() async {
+        let fake = FakeConnection()
+        let model = ConnectionModel(open: { _, _ in fake }, linesKeptPerBuffer: 3)
+        model.connect(settings: settings(), joining: nil)
+        for number in 1...5 {
+            model.onEvent(event: received(from: "srv", "372", "alice", "line \(number)"))
+        }
+        #expect(await waitUntil { texts(model).last == "line 5" })
+        #expect(texts(model) == ["line 3", "line 4", "line 5"])
     }
 
     @Test func disconnectingEndsTheSessionAndAllowsAnother() async {
@@ -162,13 +279,16 @@ private func texts(_ model: ConnectionModel) -> [String] {
         })
         model.connect(settings: settings(), joining: nil)
         model.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil { model.phase == .registered(nick: "alice") })
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == true })
 
         model.disconnect()
         #expect(fake.quits.count == 1)
 
         model.onEvent(event: .disconnected(reason: .quit, description: "disconnected"))
         #expect(await waitUntil { model.phase == .disconnected(reason: "disconnected") })
+        // We are in no channel any more, but what was said stays readable.
+        #expect(model.buffer(named: "#rust")?.isJoined == false)
 
         // The old connection is gone: nothing more can be sent on it.
         model.submit("/join #rust")

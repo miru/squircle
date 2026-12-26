@@ -6,8 +6,9 @@ struct ConnectView: View {
     let model: ConnectionModel
     /// Why the last connection ended, if there was one.
     let notice: String?
-
-    @State private var draft = ConnectionDraft()
+    /// What has been typed. It belongs to the window, so that it is still
+    /// there when this form comes back after a connection ends.
+    @Binding var draft: ConnectionDraft
 
     var body: some View {
         Form {
@@ -15,6 +16,11 @@ struct ConnectView: View {
                 TextField("Server", text: $draft.host, prompt: Text("irc.example.net"))
                 TextField("Port", text: $draft.port)
                 Toggle("Use TLS", isOn: $draft.useTls)
+                SecureField(
+                    "Server password",
+                    text: $draft.serverPassword,
+                    prompt: Text("optional; for ZNC, user:password")
+                )
             }
             Section {
                 TextField("Nickname", text: $draft.nick)
@@ -34,6 +40,11 @@ struct ConnectView: View {
             if !useTls, draft.port == "6697" { draft.port = "6667" }
         }
         .onSubmit(connect)
+        // The password is not kept: once a connection is under way and this
+        // form goes away, it is forgotten and has to be typed again. It is
+        // cleared here and not in `connect`, so that a second Return cannot
+        // start a connection without it.
+        .onDisappear { draft.serverPassword = "" }
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Spacer()

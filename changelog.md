@@ -6,6 +6,9 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- Added a first skeleton of the macOS app in `apps/macos`: a Swift package with a tested
+  session module, a form to connect and a view to read and type. Added
+  `scripts/build-apple-core.sh`, which builds the Rust core as an XCFramework for it.
 - `squircle-client` now keeps track of the channels we are in: members, their ranks and
   topics, and our own nickname after registration. The new events are not exposed through
   `squircle-ffi` yet.

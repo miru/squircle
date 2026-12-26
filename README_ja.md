@@ -22,9 +22,21 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Swift からの利用を macOS で確認済み。C# は未着手） |
 
 ```
-crates/   Rust のコア（上の表のクレート）
-apps/     OS ごとのアプリ（予定: apps/macos、apps/windows）
+crates/       Rust のコア（上の表のクレート）
+apps/macos/   macOS アプリ。Swift のパッケージ（最初の骨組み）
+apps/         OS ごとのアプリ（予定: apps/windows）
+scripts/      ビルドの補助
 ```
+
+macOS アプリも同じようにモジュールに分け、それぞれ上のモジュールだけに依存します。
+
+| モジュール | 役割 |
+| --- | --- |
+| `SquircleCoreFFI` | Rust のコアを静的ライブラリ（XCFramework）にしたもの。生成物 |
+| `SquircleCore` | コアの API の Swift 側。UniFFI が生成 |
+| `SquircleSession` | 接続が表示する内容と、受け付ける入力。画面を含まず、テストで確かめる |
+| `SquircleUI` | 画面 |
+| `Squircle` | アプリの入口 |
 
 ## 開発
 
@@ -68,6 +80,26 @@ swiftc -I target/bindings/swift \
 （2026-12-26）。Swift から接続を開き、1 行送り、切断するまでを手元の代役サーバーに対して
 実行し、コンパイル時の警告はありませんでした。Xcode のプロジェクトからの利用と、
 実際の IRC サーバーへの接続はまだ確認していません。
+
+### macOS アプリ
+
+アプリのビルドには Xcode が必要です。先にコアをビルドし、次にアプリをビルドします。
+スクリプトは XCFramework と Swift のバインディングを `apps/macos` の中に作ります。
+`crates/squircle-ffi` を変えたら、もう一度実行してください。
+
+```sh
+scripts/build-apple-core.sh
+cd apps/macos
+swift build
+swift test
+swift run Squircle
+```
+
+アプリが動く最も古い macOS は 14 です。同じ値を Rust のビルドにも渡しています
+（`MACOSX_DEPLOYMENT_TARGET`）。渡さないと、コアに含まれる C のオブジェクトすべてに
+ついてリンカーが警告を出します。
+
+### コアを手で試す
 
 実際のサーバーで動作を確かめるには、付属の例を使います。受信した内容が表示され、
 標準入力に打った行がそのまま IRC コマンドとして送られます。

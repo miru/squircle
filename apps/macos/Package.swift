@@ -6,6 +6,9 @@ import PackageDescription
 let package = Package(
     name: "Squircle",
     platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "Squircle", targets: ["Squircle"]),
+    ],
     targets: [
         // The Rust core as a static library with its C header. Generated.
         .binaryTarget(
@@ -21,6 +24,16 @@ let package = Package(
         .target(
             name: "SquircleSession",
             dependencies: ["SquircleCore"]
+        ),
+        // The views.
+        .target(
+            name: "SquircleUI",
+            dependencies: ["SquircleSession"]
+        ),
+        // The app itself: only the entry point.
+        .executableTarget(
+            name: "Squircle",
+            dependencies: ["SquircleUI"]
         ),
         .testTarget(
             name: "SquircleSessionTests",

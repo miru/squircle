@@ -5,8 +5,9 @@ import SwiftUI
 struct BufferView: View {
     let model: ConnectionModel
     let buffer: Buffer
+    /// What is being typed on this page and has not been sent.
+    @Binding var input: String
 
-    @State private var input = ""
     @FocusState private var inputFocused: Bool
 
     var body: some View {

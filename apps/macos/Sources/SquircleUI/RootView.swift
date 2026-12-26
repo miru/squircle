@@ -5,6 +5,8 @@ import SwiftUI
 public struct RootView: View {
     private let model: ConnectionModel
 
+    @State private var draft = ConnectionDraft()
+
     public init(model: ConnectionModel) {
         self.model = model
     }
@@ -13,9 +15,9 @@ public struct RootView: View {
         Group {
             switch model.phase {
             case .idle:
-                ConnectView(model: model, notice: nil)
+                ConnectView(model: model, notice: nil, draft: $draft)
             case .disconnected(let reason):
-                ConnectView(model: model, notice: reason)
+                ConnectView(model: model, notice: reason, draft: $draft)
             case .connecting, .registered:
                 SessionView(model: model)
             }

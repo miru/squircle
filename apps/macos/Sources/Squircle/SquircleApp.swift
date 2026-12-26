@@ -9,7 +9,8 @@ struct SquircleApp: App {
     @State private var model = ConnectionModel()
 
     var body: some Scene {
-        WindowGroup("Squircle") {
+        // One connection, so one window.
+        Window("Squircle", id: "main") {
             RootView(model: model)
         }
     }

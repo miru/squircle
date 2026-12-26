@@ -9,7 +9,9 @@ A record of development. Newest entries first.
 - The macOS app now lists the channels we are in and keeps a page for each channel and
   each private conversation; text is said on the page being read. The connection form has
   a field for a server password (needed for bouncers such as ZNC), which is hidden while
-  typed and never stored or shown. Pages keep their latest 5000 lines.
+  typed and never stored or shown. Pages keep their latest 5000 lines. Text being typed
+  stays with its page. The connection form keeps what was typed, apart from the password,
+  when it comes back after a connection ends. The app has a single window.
 - `squircle-ffi` reports joining and leaving channels, topic changes and changes of our
   own nickname.
 - Added a first skeleton of the macOS app in `apps/macos`: a Swift package with a tested

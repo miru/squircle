@@ -6,8 +6,9 @@ struct ConnectView: View {
     let model: ConnectionModel
     /// Why the last connection ended, if there was one.
     let notice: String?
-
-    @State private var draft = ConnectionDraft()
+    /// What has been typed. It belongs to the window, so that it is still
+    /// there when this form comes back after a connection ends.
+    @Binding var draft: ConnectionDraft
 
     var body: some View {
         Form {
@@ -53,5 +54,7 @@ struct ConnectView: View {
     private func connect() {
         guard let settings = draft.settings() else { return }
         model.connect(settings: settings, joining: draft.channelToJoin)
+        // The password is not kept: it has to be typed for each connection.
+        draft.serverPassword = ""
     }
 }

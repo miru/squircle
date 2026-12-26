@@ -5,6 +5,10 @@ import SwiftUI
 struct SessionView: View {
     let model: ConnectionModel
 
+    /// What is being typed on each page. Kept apart so that words meant
+    /// for one channel are not sent to another after switching pages.
+    @State private var unsent: [BufferID: String] = [:]
+
     var body: some View {
         NavigationSplitView {
             List(selection: selection) {
@@ -15,7 +19,7 @@ struct SessionView: View {
             }
             .navigationSplitViewColumnWidth(min: 150, ideal: 190, max: 320)
         } detail: {
-            BufferView(model: model, buffer: model.selected)
+            BufferView(model: model, buffer: model.selected, input: input)
         }
         .navigationTitle(title)
         .toolbar {
@@ -33,6 +37,14 @@ struct SessionView: View {
             set: { id in
                 if let id { model.select(id) }
             }
+        )
+    }
+
+    private var input: Binding<String> {
+        let page = model.selectedID
+        return Binding(
+            get: { unsent[page] ?? "" },
+            set: { unsent[page] = $0.isEmpty ? nil : $0 }
         )
     }
 

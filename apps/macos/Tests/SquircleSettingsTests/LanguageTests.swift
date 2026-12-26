@@ -54,6 +54,8 @@ import Testing
             #expect(strings.messagePrompt(for: "#rust").contains("#rust"))
             #expect(strings.disconnected(reason: "timed out").contains("timed out"))
             #expect(strings.points(13).contains("13"))
+            #expect(strings.addChannelTitle(server: "Cafe").contains("Cafe"))
+            #expect(strings.channelNotSaved(reason: "disk full").contains("disk full"))
         }
         #expect(Strings(language: .english).points(13.5).contains("13.5"))
     }

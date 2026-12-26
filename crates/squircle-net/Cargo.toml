@@ -1,0 +1,22 @@
+[package]
+name = "squircle-net"
+description = "Network transport for Squircle: line framing, text encodings and TCP/TLS connections."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs = "0.8.35"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+squircle-proto = { path = "../squircle-proto" }
+tokio = { version = "1.55.0", features = ["net", "io-util", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

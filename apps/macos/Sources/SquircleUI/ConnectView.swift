@@ -15,6 +15,11 @@ struct ConnectView: View {
                 TextField("Server", text: $draft.host, prompt: Text("irc.example.net"))
                 TextField("Port", text: $draft.port)
                 Toggle("Use TLS", isOn: $draft.useTls)
+                SecureField(
+                    "Server password",
+                    text: $draft.serverPassword,
+                    prompt: Text("optional; for ZNC, user:password")
+                )
             }
             Section {
                 TextField("Nickname", text: $draft.nick)

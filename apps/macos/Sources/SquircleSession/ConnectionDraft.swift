@@ -6,6 +6,10 @@ public struct ConnectionDraft: Equatable, Sendable {
     public var port = "6697"
     public var useTls = true
     public var nick = ""
+    /// The password the server asks for before anything else, if it asks
+    /// for one. A bouncer such as ZNC expects `user:password` or
+    /// `user/network:password` here. Kept only for as long as the form is
+    /// on screen; it is never written anywhere.
     public var serverPassword = ""
     /// A channel to join once connected. Optional.
     public var channel = ""
@@ -37,7 +41,8 @@ public struct ConnectionDraft: Equatable, Sendable {
             altNicks: [],
             username: "",
             realname: "",
-            serverPassword: nil,
+            // As typed: spaces can be part of a password.
+            serverPassword: serverPassword.isEmpty ? nil : serverPassword,
             account: nil,
             legacyEncoding: nil
         )

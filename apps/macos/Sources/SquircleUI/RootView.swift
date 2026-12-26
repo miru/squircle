@@ -17,9 +17,9 @@ public struct RootView: View {
             case .disconnected(let reason):
                 ConnectView(model: model, notice: reason)
             case .connecting, .registered:
-                ChatView(model: model)
+                SessionView(model: model)
             }
         }
-        .frame(minWidth: 520, minHeight: 360)
+        .frame(minWidth: 640, minHeight: 400)
     }
 }

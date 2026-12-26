@@ -108,6 +108,10 @@ scripts/build-macos-app.sh
 open target/Squircle.app
 ```
 
+Notifications of messages that arrive while the app is in the background need this
+bundle: macOS ties them to an app bundle, and the app started with `swift run` does not
+send any. The first time, macOS asks whether to allow them.
+
 The bundled app keeps its settings (language, colours, font) apart from the ones of
 `swift run`, so they start from the defaults once. Saved servers and passwords are shared.
 The icon is the Icon Composer file `apps/macos/Icon/AppIcon.icon`. The user built the

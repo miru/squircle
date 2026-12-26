@@ -6,6 +6,16 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The macOS app notifies of messages that arrive while it is not the frontmost app. By
+  default everything said in a channel or to you notifies; the settings (General) can
+  narrow that to mentions and private messages, or switch it off. Mentions and private
+  messages also play a sound. A newer notification of one conversation replaces the one
+  before, and clicking a notification shows that conversation. What a bouncer plays back
+  after connecting stays silent: a message with a time from the server (`server-time`)
+  notifies only when it is at most 60 seconds old, and one without a time not within 10
+  seconds of the server's welcome. Notifications need the app bundle
+  (`scripts/build-macos-app.sh`); started with `swift run`, the app does not send them.
+  New module `SquircleNotifications`.
 - Channels can be added and removed in the list on the left. Each server has a plus button,
   and "Add Channel…" in its menu (right click): type a name, with or without `#`, and the
   channel is joined, shown, and saved with the server, so that it is joined on every later

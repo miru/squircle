@@ -23,11 +23,13 @@ public struct AppSettings: Equatable, Sendable, Codable {
     public var chatFontSize: Double = 13
     /// Extra space between lines, in points.
     public var lineSpacing: Double = 2
+    /// Which messages notify while the app is not in front.
+    public var notifications: NotificationScope = .all
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case language, appearance, theme, chatFont, chatFontSize, lineSpacing
+        case language, appearance, theme, chatFont, chatFontSize, lineSpacing, notifications
     }
 
     public init(from decoder: any Decoder) throws {
@@ -44,6 +46,8 @@ public struct AppSettings: Equatable, Sendable, Codable {
             ?? defaults.chatFontSize
         lineSpacing = (try? values.decodeIfPresent(Double.self, forKey: .lineSpacing))
             ?? defaults.lineSpacing
+        notifications = (try? values.decodeIfPresent(NotificationScope.self, forKey: .notifications))
+            ?? defaults.notifications
         self = normalized()
     }
 
@@ -67,6 +71,16 @@ public struct AppSettings: Equatable, Sendable, Codable {
         guard value.isFinite else { return fallback }
         return min(max(value, range.lowerBound), range.upperBound)
     }
+}
+
+/// Which messages notify while the app is not in front.
+public enum NotificationScope: String, Codable, CaseIterable, Sendable {
+    /// Everything said in a channel or to us.
+    case all
+    /// What is said to us alone, and what names us in a channel.
+    case mentionsAndPrivate
+    /// Nothing.
+    case off
 }
 
 /// Light or dark.

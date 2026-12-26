@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import SquircleCore
 
@@ -36,6 +37,9 @@ public final class ConnectionModel: IrcConnectionListener {
     /// Whether this connection's pages are on screen. While they are not,
     /// everything said counts as unread, the page being read included.
     public private(set) var isVisible = true
+    /// Called with everything another person says, in a channel or to us.
+    /// Notifications are made from it.
+    @ObservationIgnored public var onIncomingMessage: ((IncomingMessage) -> Void)?
 
     @ObservationIgnored private let open: ConnectionOpener
     @ObservationIgnored private let linesKeptPerBuffer: Int
@@ -56,18 +60,24 @@ public final class ConnectionModel: IrcConnectionListener {
     /// we find ourselves back in one, we leave it.
     @ObservationIgnored private var leaving: Set<BufferID> = []
     @ObservationIgnored private var nextLineID = 0
+    @ObservationIgnored private let now: @Sendable () -> Date
+    /// When the server welcomed us on the connection that is open now.
+    @ObservationIgnored private var welcomedAt: Date?
 
     /// - Parameters:
     ///   - open: Opens the connection. Tests pass a stand-in.
     ///   - linesKeptPerBuffer: How many lines a page keeps; older ones are
     ///     dropped, so that a long session does not grow without end.
+    ///   - now: The time. Tests pass a clock of their own.
     public init(
         open: @escaping ConnectionOpener = { settings, listener in
             try IrcConnection.open(settings: settings, listener: listener)
         },
-        linesKeptPerBuffer: Int = 5000
+        linesKeptPerBuffer: Int = 5000,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.open = open
+        self.now = now
         self.linesKeptPerBuffer = max(1, linesKeptPerBuffer)
         let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
         events = continuation
@@ -286,6 +296,7 @@ public final class ConnectionModel: IrcConnectionListener {
             show(message)
         case .registered(let given):
             nick = given
+            welcomedAt = now()
             phase = .registered(nick: given)
             add(.status, "Registered as \(given)", to: .server)
             joinChannelsAskedFor()
@@ -352,6 +363,7 @@ public final class ConnectionModel: IrcConnectionListener {
             // The connection object stays: the core opens the next
             // connection on it, and goes back into the channels by itself.
             phase = .waitingToReconnect(reason: description)
+            welcomedAt = nil
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
             }
@@ -364,6 +376,7 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.status, "Connecting again", to: .server)
         case .disconnected(_, let description):
             connection = nil
+            welcomedAt = nil
             leaving = []
             phase = .disconnected(reason: description)
             for slot in buffers.indices {
@@ -389,6 +402,14 @@ public final class ConnectionModel: IrcConnectionListener {
             let beingRead = isVisible && buffers[slot].id == selectedID
             if routed.kind == .message, !beingRead {
                 buffers[slot].unread += 1
+            }
+            if let onIncomingMessage,
+               let incoming = IncomingMessage(
+                   message,
+                   ownNick: nick,
+                   secondsSinceWelcome: welcomedAt.map { now().timeIntervalSince($0) }
+               ) {
+                onIncomingMessage(incoming)
             }
         }
     }

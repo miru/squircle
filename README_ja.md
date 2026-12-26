@@ -98,6 +98,20 @@ swift test
 swift run Squircle
 ```
 
+アイコンの付いたアプリとして使う（Dock に置く）には、`swift run` の代わりにバンドルを
+作ります。Xcode 26 以降が必要です。バンドルはこの Mac だけで動く署名になります。
+
+```sh
+scripts/build-macos-app.sh
+open target/Squircle.app
+```
+
+バンドルのアプリは、設定（言語、配色、フォント）を `swift run` のものとは別に持つため、
+最初の 1 回は既定値から始まります。保存したサーバーとパスワードは共通です。
+アイコンは Icon Composer のファイル `apps/macos/Icon/AppIcon.icon` です。macOS 27.3 と
+Xcode 27.3 で、バンドルが作れて Dock にアイコンが表示されることをユーザーが確認しました
+（2026-12-26）。
+
 アプリが動く最も古い macOS は 14 です。同じ値を Rust のビルドにも渡しています
 （`MACOSX_DEPLOYMENT_TARGET`）。渡さないと、コアに含まれる C のオブジェクトすべてに
 ついてリンカーが警告を出します。

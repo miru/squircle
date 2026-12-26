@@ -369,16 +369,36 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(fake.messages == ["JOIN #rust"])
     }
 
-    @Test func aWaitOfOneSecondIsSaidInTheSingular() async {
+    @Test func aConnectionThatCouldNotBeOpenedIsNotCalledLost() async {
         let (model, _) = connectedModel()
         model.onEvent(event: .connectionLost(
             reason: .connectFailed,
             description: "connection refused",
             retryInSeconds: 1
         ))
+        // There was nothing to lose. And one second is said in the singular.
         #expect(await waitUntil(seconds: 3) {
-            texts(model).last == "Connection lost: connection refused. Trying again in 1 second."
+            texts(model).last == "Could not connect: connection refused. Trying again in 1 second."
         })
+        #expect(model.phase == .waitingToReconnect(reason: "connection refused"))
+    }
+
+    @Test func quitTypedWhileWaitingStopsTheAttempts() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: .connectionLost(
+            reason: .timedOut,
+            description: "the server stopped answering",
+            retryInSeconds: 5
+        ))
+        #expect(await waitUntil(seconds: 3) {
+            model.phase == .waitingToReconnect(reason: "the server stopped answering")
+        })
+
+        // There is no server to say it to, but what it asks for can be done.
+        model.submit("/quit good night")
+        #expect(fake.quits.count == 1)
+        #expect(fake.lines.isEmpty)
+        #expect(texts(model).last?.hasPrefix("Not connected") == false)
     }
 
     @Test func nothingIsSentWhileWaitingToConnectAgain() async throws {

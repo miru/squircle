@@ -1,0 +1,787 @@
+//! The session state machine.
+
+use squircle_proto::Message;
+
+use crate::caps::{self, Capabilities};
+use crate::config::Config;
+use crate::isupport::Isupport;
+use crate::sasl;
+
+/// How many times to append an underscore once the configured nicknames
+/// have all been refused.
+const MAX_UNDERSCORES: usize = 3;
+
+/// What the caller should do after handing a message to the session.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Actions {
+    /// Messages to send to the server, in order.
+    ///
+    /// These can carry passwords (`PASS`, `AUTHENTICATE`), so they must not
+    /// be written to logs as they are.
+    pub send: Vec<Message>,
+    /// Things that happened, for the user interface.
+    pub events: Vec<Event>,
+}
+
+/// Something that happened in the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// The server accepted us. `nick` is the nickname it gave us, which can
+    /// differ from the one asked for.
+    Registered {
+        /// Our nickname on this server.
+        nick: String,
+    },
+    /// We are logged in to an account.
+    LoggedIn {
+        /// The account name as the server reports it.
+        account: String,
+    },
+    /// Logging in did not work. The session has sent `QUIT` and will do
+    /// nothing further.
+    AuthenticationFailed(AuthFailure),
+    /// The server refused a nickname during registration.
+    NickRejected {
+        /// The nickname that was refused.
+        rejected: String,
+        /// The nickname now being tried. `None` means there is nothing left
+        /// to try: the session has sent `QUIT`.
+        trying: Option<String>,
+    },
+    /// The server reported a fatal error and is closing the connection.
+    ServerError(String),
+}
+
+/// Why logging in failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthFailure {
+    /// The server does not offer SASL with a mechanism we support.
+    NotOffered,
+    /// The server offered SASL but would not enable it.
+    Refused,
+    /// The server rejected the credentials or aborted the exchange.
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// `start` has not been called.
+    Idle,
+    /// Waiting for the server's capability list.
+    Listing,
+    /// Waiting for the answer to our capability request.
+    Requesting,
+    /// In the SASL exchange.
+    Authenticating,
+    /// Negotiation is over; waiting for the welcome.
+    Finishing,
+    /// Registered and in normal operation.
+    Registered,
+    /// Gave up and sent `QUIT`.
+    Failed,
+}
+
+/// One connection's worth of IRC state.
+///
+/// Call [`Session::start`] once and send what it returns, then pass every
+/// received message to [`Session::handle`] and carry out its [`Actions`].
+/// A session is used for a single connection: make a new one to reconnect.
+#[derive(Debug)]
+pub struct Session {
+    config: Config,
+    phase: Phase,
+    caps: Capabilities,
+    isupport: Isupport,
+    nick: String,
+    /// How many nicknames have been refused so far.
+    nicks_refused: usize,
+    account: Option<String>,
+    sasl_response_sent: bool,
+    sasl_succeeded: bool,
+}
+
+impl Session {
+    /// Creates a session that has not yet said anything.
+    pub fn new(config: Config) -> Self {
+        Self {
+            nick: config.nick.clone(),
+            config,
+            phase: Phase::Idle,
+            caps: Capabilities::default(),
+            isupport: Isupport::default(),
+            nicks_refused: 0,
+            account: None,
+            sasl_response_sent: false,
+            sasl_succeeded: false,
+        }
+    }
+
+    /// Returns the messages that open the session. Calling this again
+    /// returns nothing.
+    ///
+    /// Capability negotiation is requested first. A server that supports it
+    /// then holds registration open until we finish negotiating; a server
+    /// that does not simply ignores the request and registers us.
+    pub fn start(&mut self) -> Vec<Message> {
+        if self.phase != Phase::Idle {
+            return Vec::new();
+        }
+        self.phase = Phase::Listing;
+
+        let mut send = vec![Message::new("CAP", ["LS", "302"])];
+        if let Some(password) = &self.config.server_password {
+            send.push(Message::new("PASS", [password.as_str()]));
+        }
+        send.push(Message::new("NICK", [self.nick.as_str()]));
+        send.push(Message::new(
+            "USER",
+            [
+                self.config.username.as_str(),
+                "0",
+                "*",
+                self.config.realname.as_str(),
+            ],
+        ));
+        send
+    }
+
+    /// Takes one message from the server and says what to do about it.
+    ///
+    /// Messages the session has no interest in produce empty actions; the
+    /// caller still has the message and can show it.
+    pub fn handle(&mut self, message: &Message) -> Actions {
+        let mut actions = Actions::default();
+        if self.phase == Phase::Idle {
+            return actions;
+        }
+
+        match message.command.as_str() {
+            // Keep-alive and fatal errors matter in every phase.
+            "PING" => actions
+                .send
+                .push(Message::new("PONG", message.params.iter().cloned())),
+            "ERROR" => {
+                let text = message.params.first().cloned().unwrap_or_default();
+                actions.events.push(Event::ServerError(text));
+            }
+            _ if self.phase == Phase::Failed => {}
+            "CAP" => self.on_cap(message, &mut actions),
+            "AUTHENTICATE" => self.on_authenticate(message, &mut actions),
+            "001" => self.on_welcome(message, &mut actions),
+            "005" => self.on_isupport(message),
+            "900" => self.on_logged_in(message, &mut actions),
+            "903" if self.phase == Phase::Authenticating => {
+                self.sasl_succeeded = true;
+                self.end_negotiation(&mut actions);
+            }
+            "902" | "904" | "905" | "906" if self.phase == Phase::Authenticating => {
+                self.fail(AuthFailure::Rejected, &mut actions);
+            }
+            "432" | "433" | "436" | "437" if self.is_registering() => {
+                self.on_nick_rejected(message, &mut actions);
+            }
+            _ => {}
+        }
+        actions
+    }
+
+    /// Our nickname: the one being asked for before registration, and the
+    /// one the server confirmed after it.
+    pub fn nick(&self) -> &str {
+        &self.nick
+    }
+
+    /// Whether the server has welcomed us.
+    pub fn is_registered(&self) -> bool {
+        self.phase == Phase::Registered
+    }
+
+    /// The account we are logged in to, if any.
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    /// The capabilities currently switched on, in alphabetical order.
+    pub fn enabled_capabilities(&self) -> impl Iterator<Item = &str> {
+        self.caps.enabled()
+    }
+
+    /// What the server has announced about itself.
+    pub fn isupport(&self) -> &Isupport {
+        &self.isupport
+    }
+
+    fn is_registering(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Listing | Phase::Requesting | Phase::Authenticating | Phase::Finishing
+        )
+    }
+
+    fn on_cap(&mut self, message: &Message, actions: &mut Actions) {
+        // CAP <nick or *> <subcommand> [*] :<list>
+        let Some(subcommand) = message.params.get(1) else {
+            return;
+        };
+        let list = message
+            .params
+            .last()
+            .map(String::as_str)
+            .unwrap_or_default();
+
+        match subcommand.to_ascii_uppercase().as_str() {
+            "LS" => {
+                self.caps.offer(list);
+                // All lines but the last carry a lone "*" before the list.
+                let more_follows = message.params.len() >= 4 && message.params[2] == "*";
+                if self.phase == Phase::Listing && !more_follows {
+                    self.request_capabilities(actions);
+                }
+            }
+            "ACK" => {
+                self.caps.acknowledge(list);
+                if self.phase == Phase::Requesting {
+                    self.after_request_accepted(actions);
+                }
+            }
+            "NAK" if self.phase == Phase::Requesting => {
+                if self.config.sasl.is_some() {
+                    self.fail(AuthFailure::Refused, actions);
+                } else {
+                    self.end_negotiation(actions);
+                }
+            }
+            "NEW" => self.caps.offer(list),
+            "DEL" => self.caps.withdraw(list),
+            _ => {}
+        }
+    }
+
+    fn request_capabilities(&mut self, actions: &mut Actions) {
+        if self.config.sasl.is_some() && !self.caps.offers_sasl_plain() {
+            self.fail(AuthFailure::NotOffered, actions);
+            return;
+        }
+
+        let mut wanted: Vec<&str> = caps::WANTED
+            .iter()
+            .copied()
+            .filter(|name| self.caps.is_offered(name))
+            .collect();
+        if self.config.sasl.is_some() {
+            wanted.push(caps::SASL);
+        }
+
+        if wanted.is_empty() {
+            self.end_negotiation(actions);
+        } else {
+            actions
+                .send
+                .push(Message::new("CAP", ["REQ", wanted.join(" ").as_str()]));
+            self.phase = Phase::Requesting;
+        }
+    }
+
+    fn after_request_accepted(&mut self, actions: &mut Actions) {
+        if self.config.sasl.is_none() {
+            self.end_negotiation(actions);
+        } else if self.caps.is_enabled(caps::SASL) {
+            actions.send.push(Message::new("AUTHENTICATE", ["PLAIN"]));
+            self.phase = Phase::Authenticating;
+        } else {
+            self.fail(AuthFailure::Refused, actions);
+        }
+    }
+
+    fn on_authenticate(&mut self, message: &Message, actions: &mut Actions) {
+        // "AUTHENTICATE +" is the server's go-ahead to send our response.
+        let go_ahead = message.params.first().is_some_and(|param| param == "+");
+        if self.phase != Phase::Authenticating || !go_ahead || self.sasl_response_sent {
+            return;
+        }
+        if let Some(credentials) = &self.config.sasl {
+            self.sasl_response_sent = true;
+            for piece in sasl::plain_response(credentials) {
+                actions.send.push(Message::new("AUTHENTICATE", [piece]));
+            }
+        }
+    }
+
+    fn on_logged_in(&mut self, message: &Message, actions: &mut Actions) {
+        // 900 <nick> <nick!user@host> <account> :You are now logged in as ...
+        if let Some(account) = message.params.get(2) {
+            self.account = Some(account.clone());
+            actions.events.push(Event::LoggedIn {
+                account: account.clone(),
+            });
+        }
+    }
+
+    fn on_welcome(&mut self, message: &Message, actions: &mut Actions) {
+        if !self.is_registering() {
+            return;
+        }
+        // A server without capability support registers us straight away.
+        // If logging in was required, that is not good enough.
+        if self.config.sasl.is_some() && !self.sasl_succeeded {
+            self.fail(AuthFailure::NotOffered, actions);
+            return;
+        }
+        if let Some(nick) = message.params.first() {
+            self.nick = nick.clone();
+        }
+        self.phase = Phase::Registered;
+        actions.events.push(Event::Registered {
+            nick: self.nick.clone(),
+        });
+    }
+
+    fn on_isupport(&mut self, message: &Message) {
+        // 005 <nick> <token>... :are supported by this server
+        let end = message.params.len().saturating_sub(1);
+        if let Some(tokens) = message.params.get(1..end) {
+            self.isupport.apply(tokens.iter().map(String::as_str));
+        }
+    }
+
+    fn on_nick_rejected(&mut self, message: &Message, actions: &mut Actions) {
+        let rejected = message
+            .params
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| self.nick.clone());
+        self.nicks_refused += 1;
+
+        let trying = self.nick_candidate(self.nicks_refused);
+        match &trying {
+            Some(nick) => {
+                self.nick = nick.clone();
+                actions.send.push(Message::new("NICK", [nick.as_str()]));
+            }
+            None => {
+                actions.send.push(Message::new("QUIT", [""; 0]));
+                self.phase = Phase::Failed;
+            }
+        }
+        actions
+            .events
+            .push(Event::NickRejected { rejected, trying });
+    }
+
+    /// The nickname to use for attempt number `index`, counting from zero:
+    /// the configured ones first, then the last of those with underscores.
+    fn nick_candidate(&self, index: usize) -> Option<String> {
+        let configured = 1 + self.config.alt_nicks.len();
+        if index == 0 {
+            return Some(self.config.nick.clone());
+        }
+        if index < configured {
+            return Some(self.config.alt_nicks[index - 1].clone());
+        }
+        let underscores = index - configured + 1;
+        if underscores > MAX_UNDERSCORES {
+            return None;
+        }
+        let base = self.config.alt_nicks.last().unwrap_or(&self.config.nick);
+        Some(format!("{base}{}", "_".repeat(underscores)))
+    }
+
+    fn end_negotiation(&mut self, actions: &mut Actions) {
+        actions.send.push(Message::new("CAP", ["END"]));
+        self.phase = Phase::Finishing;
+    }
+
+    fn fail(&mut self, reason: AuthFailure, actions: &mut Actions) {
+        actions.send.push(Message::new("QUIT", [""; 0]));
+        actions.events.push(Event::AuthenticationFailed(reason));
+        self.phase = Phase::Failed;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SaslPlain;
+
+    fn lines(messages: &[Message]) -> Vec<String> {
+        messages
+            .iter()
+            .map(|message| message.encode().unwrap())
+            .collect()
+    }
+
+    /// Feeds one server line to the session and returns what it wants sent,
+    /// as text, along with the events.
+    fn feed(session: &mut Session, line: &str) -> (Vec<String>, Vec<Event>) {
+        let actions = session.handle(&Message::parse(line).unwrap());
+        (lines(&actions.send), actions.events)
+    }
+
+    fn nothing() -> (Vec<String>, Vec<Event>) {
+        (Vec::new(), Vec::new())
+    }
+
+    fn sends(expected: &[&str]) -> (Vec<String>, Vec<Event>) {
+        (
+            expected.iter().map(|line| (*line).to_owned()).collect(),
+            Vec::new(),
+        )
+    }
+
+    fn with_sasl() -> Config {
+        let mut config = Config::new("alice");
+        config.sasl = Some(SaslPlain {
+            account: "jilles".into(),
+            password: "sesame".into(),
+        });
+        config
+    }
+
+    #[test]
+    fn opens_with_cap_then_identity() {
+        let mut config = Config::new("alice");
+        config.username = "al".into();
+        config.realname = "Alice Liddell".into();
+        config.server_password = Some("secret".into());
+        let mut session = Session::new(config);
+
+        assert_eq!(
+            lines(&session.start()),
+            [
+                "CAP LS 302",
+                "PASS secret",
+                "NICK alice",
+                "USER al 0 * :Alice Liddell"
+            ]
+        );
+        assert!(session.start().is_empty());
+    }
+
+    #[test]
+    fn ignores_messages_before_start() {
+        let mut session = Session::new(Config::new("alice"));
+        assert_eq!(feed(&mut session, "PING :x"), nothing());
+    }
+
+    #[test]
+    fn registers_on_a_server_without_capabilities() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+
+        assert_eq!(
+            feed(&mut session, ":srv 421 * CAP :Unknown command"),
+            nothing()
+        );
+        assert!(!session.is_registered());
+        assert_eq!(
+            feed(&mut session, ":srv 001 alice :Welcome"),
+            (
+                vec![],
+                vec![Event::Registered {
+                    nick: "alice".into()
+                }]
+            )
+        );
+        assert!(session.is_registered());
+    }
+
+    #[test]
+    fn requests_only_wanted_capabilities_that_are_offered() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+
+        // A list in two lines: the first is marked with "*".
+        assert_eq!(
+            feed(
+                &mut session,
+                ":srv CAP * LS * :batch multi-prefix sasl=PLAIN"
+            ),
+            nothing()
+        );
+        assert_eq!(
+            feed(&mut session, ":srv CAP * LS :server-time echo-message"),
+            sends(&["CAP REQ :multi-prefix server-time"])
+        );
+        assert_eq!(
+            feed(&mut session, ":srv CAP * ACK :multi-prefix server-time"),
+            sends(&["CAP END"])
+        );
+        assert_eq!(
+            session.enabled_capabilities().collect::<Vec<_>>(),
+            ["multi-prefix", "server-time"]
+        );
+
+        let (_, events) = feed(&mut session, ":srv 001 alice :Welcome");
+        assert_eq!(
+            events,
+            [Event::Registered {
+                nick: "alice".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn ends_negotiation_when_nothing_wanted_is_offered() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        assert_eq!(
+            feed(&mut session, ":srv CAP * LS :batch echo-message"),
+            sends(&["CAP END"])
+        );
+    }
+
+    #[test]
+    fn carries_on_when_the_request_is_refused() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        feed(&mut session, ":srv CAP * LS :server-time");
+        assert_eq!(
+            feed(&mut session, ":srv CAP * NAK :server-time"),
+            sends(&["CAP END"])
+        );
+        assert_eq!(session.enabled_capabilities().count(), 0);
+    }
+
+    #[test]
+    fn logs_in_with_sasl_plain() {
+        let mut session = Session::new(with_sasl());
+        session.start();
+
+        assert_eq!(
+            feed(
+                &mut session,
+                ":srv CAP * LS :sasl=EXTERNAL,PLAIN server-time"
+            ),
+            sends(&["CAP REQ :server-time sasl"])
+        );
+        assert_eq!(
+            feed(&mut session, ":srv CAP * ACK :server-time sasl"),
+            sends(&["AUTHENTICATE PLAIN"])
+        );
+        assert_eq!(
+            feed(&mut session, "AUTHENTICATE +"),
+            sends(&["AUTHENTICATE AGppbGxlcwBzZXNhbWU="])
+        );
+        // A repeated go-ahead must not resend the password.
+        assert_eq!(feed(&mut session, "AUTHENTICATE +"), nothing());
+
+        assert_eq!(
+            feed(
+                &mut session,
+                ":srv 900 alice alice!a@host jilles :You are now logged in as jilles"
+            ),
+            (
+                vec![],
+                vec![Event::LoggedIn {
+                    account: "jilles".into()
+                }]
+            )
+        );
+        assert_eq!(session.account(), Some("jilles"));
+        assert_eq!(
+            feed(
+                &mut session,
+                ":srv 903 alice :SASL authentication successful"
+            ),
+            sends(&["CAP END"])
+        );
+
+        let (_, events) = feed(&mut session, ":srv 001 alice :Welcome");
+        assert_eq!(
+            events,
+            [Event::Registered {
+                nick: "alice".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn quits_when_sasl_is_required_but_not_offered() {
+        let mut session = Session::new(with_sasl());
+        session.start();
+
+        assert_eq!(
+            feed(&mut session, ":srv CAP * LS :server-time sasl=EXTERNAL"),
+            (
+                vec!["QUIT".to_owned()],
+                vec![Event::AuthenticationFailed(AuthFailure::NotOffered)]
+            )
+        );
+        // After giving up, nothing but keep-alive gets an answer.
+        assert_eq!(feed(&mut session, ":srv 001 alice :Welcome"), nothing());
+        assert_eq!(feed(&mut session, "PING :x"), sends(&["PONG x"]));
+        assert!(!session.is_registered());
+    }
+
+    #[test]
+    fn quits_when_sasl_is_required_and_the_server_has_no_capabilities() {
+        let mut session = Session::new(with_sasl());
+        session.start();
+
+        assert_eq!(
+            feed(&mut session, ":srv 001 alice :Welcome"),
+            (
+                vec!["QUIT".to_owned()],
+                vec![Event::AuthenticationFailed(AuthFailure::NotOffered)]
+            )
+        );
+        assert!(!session.is_registered());
+    }
+
+    #[test]
+    fn quits_when_the_server_will_not_enable_sasl() {
+        let mut session = Session::new(with_sasl());
+        session.start();
+        feed(&mut session, ":srv CAP * LS :sasl");
+        assert_eq!(
+            feed(&mut session, ":srv CAP * NAK :sasl"),
+            (
+                vec!["QUIT".to_owned()],
+                vec![Event::AuthenticationFailed(AuthFailure::Refused)]
+            )
+        );
+    }
+
+    #[test]
+    fn quits_when_credentials_are_rejected() {
+        let mut session = Session::new(with_sasl());
+        session.start();
+        feed(&mut session, ":srv CAP * LS :sasl=PLAIN");
+        feed(&mut session, ":srv CAP * ACK :sasl");
+        feed(&mut session, "AUTHENTICATE +");
+
+        assert_eq!(
+            feed(&mut session, ":srv 904 alice :SASL authentication failed"),
+            (
+                vec!["QUIT".to_owned()],
+                vec![Event::AuthenticationFailed(AuthFailure::Rejected)]
+            )
+        );
+    }
+
+    #[test]
+    fn tries_other_nicknames_when_refused() {
+        let mut config = Config::new("alice");
+        config.alt_nicks = vec!["alice2".into()];
+        let mut session = Session::new(config);
+        session.start();
+
+        let reject = |session: &mut Session, nick: &str| {
+            feed(
+                session,
+                &format!(":srv 433 * {nick} :Nickname is already in use"),
+            )
+        };
+        let rejected = |rejected: &str, trying: Option<&str>| Event::NickRejected {
+            rejected: rejected.to_owned(),
+            trying: trying.map(str::to_owned),
+        };
+
+        assert_eq!(
+            reject(&mut session, "alice"),
+            (
+                vec!["NICK alice2".to_owned()],
+                vec![rejected("alice", Some("alice2"))]
+            )
+        );
+        assert_eq!(session.nick(), "alice2");
+        assert_eq!(
+            reject(&mut session, "alice2"),
+            (
+                vec!["NICK alice2_".to_owned()],
+                vec![rejected("alice2", Some("alice2_"))]
+            )
+        );
+        reject(&mut session, "alice2_");
+        reject(&mut session, "alice2__");
+        assert_eq!(session.nick(), "alice2___");
+
+        // Nothing left to try.
+        assert_eq!(
+            reject(&mut session, "alice2___"),
+            (vec!["QUIT".to_owned()], vec![rejected("alice2___", None)])
+        );
+    }
+
+    #[test]
+    fn takes_the_nickname_the_server_assigns() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        feed(&mut session, ":srv 433 * alice :Nickname is already in use");
+        let (_, events) = feed(&mut session, ":srv 001 alice_ :Welcome");
+        assert_eq!(
+            events,
+            [Event::Registered {
+                nick: "alice_".into()
+            }]
+        );
+        assert_eq!(session.nick(), "alice_");
+
+        // After registration a refused nickname is the caller's business.
+        assert_eq!(
+            feed(
+                &mut session,
+                ":srv 433 alice_ bob :Nickname is already in use"
+            ),
+            nothing()
+        );
+    }
+
+    #[test]
+    fn answers_pings_and_reports_errors() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        assert_eq!(
+            feed(&mut session, "PING :irc.example.net"),
+            sends(&["PONG irc.example.net"])
+        );
+        assert_eq!(
+            feed(&mut session, "PING :two words"),
+            sends(&["PONG :two words"])
+        );
+        assert_eq!(
+            feed(&mut session, "ERROR :Closing Link: (Ping timeout)"),
+            (
+                vec![],
+                vec![Event::ServerError("Closing Link: (Ping timeout)".into())]
+            )
+        );
+    }
+
+    #[test]
+    fn records_server_parameters() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        feed(&mut session, ":srv 001 alice :Welcome");
+        feed(
+            &mut session,
+            ":srv 005 alice CASEMAPPING=ascii NETWORK=ExampleNet CHANTYPES=# :are supported by this server",
+        );
+        assert_eq!(
+            session.isupport().casemapping(),
+            squircle_proto::CaseMapping::Ascii
+        );
+        assert_eq!(session.isupport().network(), Some("ExampleNet"));
+        assert_eq!(session.isupport().get("ARE"), None);
+    }
+
+    #[test]
+    fn follows_capability_changes_after_registration() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        feed(&mut session, ":srv CAP * LS :server-time");
+        feed(&mut session, ":srv CAP * ACK :server-time");
+        feed(&mut session, ":srv 001 alice :Welcome");
+
+        assert_eq!(
+            feed(&mut session, ":srv CAP alice DEL :server-time"),
+            nothing()
+        );
+        assert_eq!(session.enabled_capabilities().count(), 0);
+        assert_eq!(
+            feed(&mut session, ":srv CAP alice NEW :server-time"),
+            nothing()
+        );
+        assert_eq!(session.enabled_capabilities().count(), 0);
+    }
+}

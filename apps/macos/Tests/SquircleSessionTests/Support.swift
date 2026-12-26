@@ -77,7 +77,8 @@ func settings(port: UInt16 = 6667, nick: String = "alice") -> ConnectionSettings
         realname: "",
         serverPassword: nil,
         account: nil,
-        legacyEncoding: nil
+        sendEncoding: nil,
+        receiveEncoding: nil
     )
 }
 

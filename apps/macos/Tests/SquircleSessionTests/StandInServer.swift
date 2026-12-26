@@ -1,7 +1,8 @@
 import Foundation
 
-/// A one-connection IRC stand-in on 127.0.0.1. It answers USER with 001 and
-/// stops at QUIT. It records every line the client sends.
+/// A one-connection IRC stand-in on 127.0.0.1. It answers USER with 001,
+/// then sends whatever bytes it was given to say, and stops at QUIT. It
+/// records every line the client sends.
 final class StandInServer: @unchecked Sendable {
     let port: UInt16
     private let listenFd: Int32
@@ -11,7 +12,7 @@ final class StandInServer: @unchecked Sendable {
 
     enum Failure: Error { case socket(String) }
 
-    init(welcomeNick: String) throws {
+    init(welcomeNick: String, afterWelcome: [UInt8] = []) throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.socket("socket: \(errno)") }
         var yes: Int32 = 1
@@ -36,7 +37,9 @@ final class StandInServer: @unchecked Sendable {
         guard named == 0 else { close(fd); throw Failure.socket("getsockname: \(errno)") }
         port = UInt16(bigEndian: actual.sin_port)
         listenFd = fd
-        let thread = Thread { [self] in serve(welcomeNick: welcomeNick) }
+        let thread = Thread { [self] in
+            serve(welcomeNick: welcomeNick, afterWelcome: afterWelcome)
+        }
         thread.start()
     }
 
@@ -50,7 +53,7 @@ final class StandInServer: @unchecked Sendable {
         return finished
     }
 
-    private func serve(welcomeNick: String) {
+    private func serve(welcomeNick: String, afterWelcome: [UInt8]) {
         defer {
             close(listenFd)
             lock.lock(); finished = true; lock.unlock()
@@ -73,7 +76,7 @@ final class StandInServer: @unchecked Sendable {
                 let line = String(decoding: raw, as: UTF8.self)
                 lock.lock(); received.append(line); lock.unlock()
                 if line.hasPrefix("USER ") {
-                    let reply = Array(":srv 001 \(welcomeNick) :Welcome\r\n".utf8)
+                    let reply = Array(":srv 001 \(welcomeNick) :Welcome\r\n".utf8) + afterWelcome
                     _ = send(client, reply, reply.count, 0)
                 }
                 if line.hasPrefix("QUIT") { return }

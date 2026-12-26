@@ -31,3 +31,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Generate Swift bindings
+        run: |
+          cargo build -p squircle-ffi --locked
+          cargo run -p squircle-ffi --features bindgen --bin uniffi-bindgen --locked -- \
+            generate --language swift --no-format --out-dir target/bindings/swift \
+            target/debug/libsquircle_ffi.so
+          test -s target/bindings/swift/SquircleCore.swift

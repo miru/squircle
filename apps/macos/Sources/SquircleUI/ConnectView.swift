@@ -33,6 +33,22 @@ struct ConnectView: View {
                     prompt: Text(strings(.channelPrompt))
                 )
             }
+            Section {
+                Picker(strings(.sendEncoding), selection: $draft.sendEncoding) {
+                    ForEach(TextEncodingChoice.allCases) { choice in
+                        Text(choice.name).tag(choice)
+                    }
+                }
+                Picker(strings(.receiveEncoding), selection: $draft.receiveEncoding) {
+                    ForEach(TextEncodingChoice.allCases) { choice in
+                        Text(choice.name).tag(choice)
+                    }
+                }
+            } header: {
+                Text(strings(.textEncoding))
+            } footer: {
+                Text(strings(.textEncodingNote))
+            }
             if let notice {
                 Section {
                     Text(strings.disconnected(reason: notice))

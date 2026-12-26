@@ -1,8 +1,9 @@
 //! Converting between bytes on the wire and text.
 
+use std::borrow::Cow;
 use std::fmt;
 
-use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
+use encoding_rs::{EUC_JP, Encoding, ISO_2022_JP, SHIFT_JIS, UTF_8, WINDOWS_1252};
 
 /// IRC's "reset formatting" control code.
 ///
@@ -68,6 +69,27 @@ impl TextEncoding {
         })
     }
 
+    /// Sends in one named encoding and reads lines that are not UTF-8 in
+    /// another. The two are independent.
+    ///
+    /// `UTF-8` as the encoding to read means what it means for
+    /// [`utf8`](Self::utf8): lines that are not UTF-8 are read as
+    /// Windows-1252, so that no byte is lost.
+    ///
+    /// Returns `None` when either name is unknown or unusable for IRC.
+    pub fn sending_and_reading(outgoing: &str, incoming: &str) -> Option<Self> {
+        let outgoing = lookup(outgoing)?;
+        let incoming = lookup(incoming)?;
+        Some(Self {
+            outgoing,
+            fallback: if incoming == UTF_8 {
+                WINDOWS_1252
+            } else {
+                incoming
+            },
+        })
+    }
+
     /// The canonical name of the encoding used for sending.
     pub fn outgoing_name(&self) -> &'static str {
         self.outgoing.name()
@@ -121,7 +143,8 @@ impl TextEncoding {
             if index > 0 {
                 bytes.push(FORMAT_RESET);
             }
-            let (encoded, _, had_unmappable) = self.outgoing.encode(piece);
+            let piece = self.as_the_tables_know_it(piece);
+            let (encoded, _, had_unmappable) = self.outgoing.encode(&piece);
             if had_unmappable {
                 return Err(UnmappableError {
                     encoding: self.outgoing.name(),
@@ -131,6 +154,38 @@ impl TextEncoding {
         }
         Ok(bytes)
     }
+}
+
+impl TextEncoding {
+    /// Rewrites the few characters that the Japanese encodings' tables know
+    /// under another code point than the one a Mac types.
+    ///
+    /// Unicode's own table and the one used on the web (and by the
+    /// converter) disagree about six JIS X 0208 characters: the wave dash,
+    /// for one, is U+301C to Unicode and to a Mac's keyboard, and U+FF5E to
+    /// the table. Both mean the same JIS character, so the same bytes are
+    /// sent. Without this, "〜" could not be sent at all.
+    fn as_the_tables_know_it<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let japanese = [ISO_2022_JP, SHIFT_JIS, EUC_JP].contains(&self.outgoing);
+        if !japanese || !text.chars().any(|c| jis_twin(c).is_some()) {
+            return Cow::Borrowed(text);
+        }
+        Cow::Owned(text.chars().map(|c| jis_twin(c).unwrap_or(c)).collect())
+    }
+}
+
+/// The code point the web's JIS X 0208 table uses for a character that
+/// Unicode's own table puts elsewhere.
+fn jis_twin(c: char) -> Option<char> {
+    Some(match c {
+        '\u{301C}' => '\u{FF5E}', // wave dash -> fullwidth tilde
+        '\u{2016}' => '\u{2225}', // double vertical line -> parallel to
+        '\u{2014}' => '\u{2015}', // em dash -> horizontal bar
+        '\u{00A2}' => '\u{FFE0}', // cent sign -> fullwidth cent sign
+        '\u{00A3}' => '\u{FFE1}', // pound sign -> fullwidth pound sign
+        '\u{00AC}' => '\u{FFE2}', // not sign -> fullwidth not sign
+        _ => return None,
+    })
 }
 
 /// The text has a character that the outgoing encoding cannot express.
@@ -159,7 +214,7 @@ impl std::error::Error for UnmappableError {}
 /// it is 7-bit and returns to ASCII around every separator.
 fn lookup(label: &str) -> Option<&'static Encoding> {
     let encoding = Encoding::for_label(label.trim().as_bytes())?;
-    (encoding.is_ascii_compatible() || encoding == encoding_rs::ISO_2022_JP).then_some(encoding)
+    (encoding.is_ascii_compatible() || encoding == ISO_2022_JP).then_some(encoding)
 }
 
 #[cfg(test)]
@@ -255,6 +310,85 @@ mod tests {
         assert!(bytes.is_ascii());
         assert_eq!(bytes.iter().filter(|&&b| b == FORMAT_RESET).count(), 2);
         assert_eq!(jis.decode(&bytes), text);
+    }
+
+    #[test]
+    fn sending_and_reading_can_differ() {
+        // A network on its way to UTF-8: we send UTF-8, others still send
+        // ISO-2022-JP.
+        let moving = TextEncoding::sending_and_reading("utf-8", "iso-2022-jp").unwrap();
+        assert_eq!(moving.outgoing_name(), "UTF-8");
+        assert_eq!(moving.fallback_name(), "ISO-2022-JP");
+        assert_eq!(moving.decode(KONNICHIWA_JIS), "こんにちは");
+        assert_eq!(
+            moving.encode("こんにちは").unwrap(),
+            "こんにちは".as_bytes()
+        );
+
+        let mixed = TextEncoding::sending_and_reading(" ISO-2022-JP ", "shift_jis").unwrap();
+        assert_eq!(mixed.encode("こんにちは").unwrap(), KONNICHIWA_JIS);
+        assert_eq!(mixed.decode(b"\x93\xfa\x96\x7b"), "日本");
+        // What is valid UTF-8 is read as UTF-8 whatever the settings.
+        assert_eq!(mixed.decode("日本".as_bytes()), "日本");
+    }
+
+    #[test]
+    fn reading_utf8_means_what_the_utf8_setting_means() {
+        assert_eq!(
+            TextEncoding::sending_and_reading("utf-8", "utf-8"),
+            Some(TextEncoding::utf8())
+        );
+        assert_eq!(
+            TextEncoding::sending_and_reading("iso-2022-jp", "iso-2022-jp"),
+            TextEncoding::legacy("iso-2022-jp")
+        );
+        // Sending a legacy encoding does not by itself change what is read.
+        let one_way = TextEncoding::sending_and_reading("iso-2022-jp", "utf-8").unwrap();
+        assert_eq!(one_way.encode("こんにちは").unwrap(), KONNICHIWA_JIS);
+        assert_eq!(one_way.fallback_name(), "windows-1252");
+        assert_eq!(one_way.decode(KONNICHIWA_JIS), "\u{1b}$B$3$s$K$A$O\u{1b}(B");
+    }
+
+    #[test]
+    fn sending_and_reading_need_usable_names() {
+        assert!(TextEncoding::sending_and_reading("klingon", "utf-8").is_none());
+        assert!(TextEncoding::sending_and_reading("utf-8", "klingon").is_none());
+        assert!(TextEncoding::sending_and_reading("utf-16", "utf-8").is_none());
+    }
+
+    #[test]
+    fn characters_from_a_mac_keyboard_are_sent_as_their_jis_codes() {
+        // Unicode and the tables used on the web disagree about which code
+        // point a few JIS characters are. A Mac types the left one of each
+        // pair; the tables only know the right one.
+        let pairs = [
+            ('\u{301C}', '\u{FF5E}'), // wave dash
+            ('\u{2016}', '\u{2225}'), // double vertical line
+            ('\u{2014}', '\u{2015}'), // dash
+            ('\u{00A2}', '\u{FFE0}'), // cent sign
+            ('\u{00A3}', '\u{FFE1}'), // pound sign
+            ('\u{00AC}', '\u{FFE2}'), // not sign
+        ];
+        for label in ["iso-2022-jp", "shift_jis", "euc-jp"] {
+            let encoding = TextEncoding::legacy(label).unwrap();
+            for (typed, known) in pairs {
+                let sent = encoding.encode(&format!("5{typed}6"));
+                let expected = encoding.encode(&format!("5{known}6")).unwrap();
+                assert_eq!(sent, Ok(expected), "{label} U+{:04X}", u32::from(typed));
+            }
+        }
+        // "5〜6" with a wave dash is JIS row 1, cell 33.
+        let jis = TextEncoding::legacy("iso-2022-jp").unwrap();
+        assert_eq!(jis.encode("5\u{301C}6").unwrap(), b"5\x1b$B!A\x1b(B6");
+    }
+
+    #[test]
+    fn utf8_sends_every_character_as_it_is() {
+        let text = "5\u{301C}6 \u{2014} \u{00A3}";
+        assert_eq!(TextEncoding::utf8().encode(text).unwrap(), text.as_bytes());
+        // Encodings from elsewhere are not touched either.
+        let latin = TextEncoding::legacy("iso-8859-1").unwrap();
+        assert_eq!(latin.encode("\u{00A3}5").unwrap(), b"\xa35");
     }
 
     #[test]

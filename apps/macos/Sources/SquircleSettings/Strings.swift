@@ -9,6 +9,10 @@ public enum TextKey: CaseIterable, Sendable {
     case nickname
     case channel
     case channelPrompt
+    case textEncoding
+    case sendEncoding
+    case receiveEncoding
+    case textEncodingNote
     case connect
     case disconnect
     case connecting
@@ -128,6 +132,12 @@ public struct Strings: Equatable, Sendable {
         case .nickname: "Nickname"
         case .channel: "Channel"
         case .channelPrompt: "#channel (optional)"
+        case .textEncoding: "Text encoding"
+        case .sendEncoding: "Send text as"
+        case .receiveEncoding: "Read other text as"
+        case .textEncodingNote:
+            "Received text that is valid UTF-8 is always read as UTF-8. "
+                + "Japanese networks often use ISO-2022-JP."
         case .connect: "Connect"
         case .disconnect: "Disconnect"
         case .connecting: "Connecting…"
@@ -175,6 +185,12 @@ public struct Strings: Equatable, Sendable {
         case .nickname: "ニックネーム"
         case .channel: "チャンネル"
         case .channelPrompt: "#channel（省略可）"
+        case .textEncoding: "文字コード"
+        case .sendEncoding: "送信する文字コード"
+        case .receiveEncoding: "UTF-8 以外の受信を読む文字コード"
+        case .textEncodingNote:
+            "UTF-8 として正しい受信は、常に UTF-8 として読みます。"
+                + "日本のネットワークでは ISO-2022-JP がよく使われます。"
         case .connect: "接続"
         case .disconnect: "切断"
         case .connecting: "接続中…"

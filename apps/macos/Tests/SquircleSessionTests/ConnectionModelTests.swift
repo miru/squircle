@@ -220,6 +220,31 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(!texts(model, in: "#rust").contains("<alice> hello"))
     }
 
+    @Test func aMessageThatCouldNotBeSentLaterIsReportedOnItsPage() async {
+        let (model, _) = await modelInRust()
+        // The core finds out only when it converts the text for sending.
+        let message = IrcMessage(tags: [], source: nil, command: "PRIVMSG", params: ["#rust", "party \u{1F389}"])
+        model.onEvent(event: .sendFailed(
+            message: message,
+            description: "text has a character that ISO-2022-JP cannot express"
+        ))
+
+        #expect(await waitUntil(seconds: 3) { model.buffer(named: "#rust")?.lines.last?.kind == .error })
+        #expect(texts(model, in: "#rust").last?.contains("ISO-2022-JP cannot express") == true)
+        #expect(!texts(model).contains { $0.contains("cannot express") })
+    }
+
+    @Test func aCommandThatCouldNotBeSentIsReportedWithoutItsText() async {
+        let (model, _) = await modelInRust()
+        let message = IrcMessage(tags: [], source: nil, command: "PASS", params: ["alice:sesame"])
+        model.onEvent(event: .sendFailed(message: message, description: "the line is down"))
+
+        #expect(await waitUntil(seconds: 3) { texts(model).last?.contains("the line is down") == true })
+        for buffer in model.buffers {
+            #expect(!buffer.lines.contains { $0.text.contains("sesame") })
+        }
+    }
+
     @Test func topicsAreKeptWithTheirChannel() async {
         let (model, _) = await modelInRust()
         model.onEvent(event: .topicChanged(channel: "#rust", topic: "Fearless concurrency"))

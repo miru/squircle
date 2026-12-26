@@ -6,6 +6,12 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- GitHub Actions is switched off while the repository is private, at the user's request:
+  the minutes for private repositories ran out. The workflow is kept but starts only by
+  hand, and its first lines say how to bring the automatic runs back once the repository
+  is public. The checks it ran (formatting, lints, tests, generating the Swift bindings)
+  are now in `scripts/check.sh`, to be run before each pull request, with the result
+  written into the pull request. Nothing checks a pull request automatically any more.
 - The macOS app notifies of messages that arrive while it is not the frontmost app. By
   default everything said in a channel or to you notifies; the settings (General) can
   narrow that to mentions and private messages, or switch it off. Mentions and private

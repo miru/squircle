@@ -17,7 +17,7 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | `squircle-client` | 接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 一部実装済み（接続登録、機能の交渉、SASL 認証まで） |
 | `squircle-engine` | 接続と状態機械をつないで実行し、命令の受け口と出来事の通知を提供 | 実装済み |
 | `squircle-store` | 設定とログの保存 | 予定 |
-| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Rust 側。Swift からの利用は未確認） |
+| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Swift からの利用を macOS で確認済み。C# は未着手） |
 
 ```
 crates/   Rust のコア（上の表のクレート）
@@ -35,14 +35,37 @@ cargo fmt --all --check
 ```
 
 Swift のバインディング（`SquircleCore` モジュール）は次の手順で生成します。
-macOS ではライブラリの拡張子が `.dylib` になります。
+macOS ではライブラリの拡張子が `.dylib` になります。生成の途中で `cargo metadata` が
+動くため、依存クレートが取得済みである必要があります。
 
 ```sh
 cargo build -p squircle-ffi
 cargo run -p squircle-ffi --features bindgen --bin uniffi-bindgen -- \
-    generate --language swift --out-dir target/bindings/swift \
+    generate --language swift --no-format --out-dir target/bindings/swift \
     target/debug/libsquircle_ffi.dylib
 ```
+
+生成されるのは `SquircleCore.swift`、`SquircleCoreFFI.h`、`SquircleCoreFFI.modulemap` の
+3 つです。Swift のプログラムからは、次のようにコンパイルして使えます。
+
+```sh
+swiftc -I target/bindings/swift \
+    -Xcc -fmodule-map-file=target/bindings/swift/SquircleCoreFFI.modulemap \
+    target/bindings/swift/SquircleCore.swift main.swift \
+    target/debug/libsquircle_ffi.a \
+    -o example
+```
+
+- 静的ライブラリ（`.a`）はパスを直接渡します。`-L target/debug -lsquircle_ffi` と書くと、
+  同じ場所にある `.dylib` のほうがリンクされます。
+- フレームワークやライブラリの追加指定は要りません。
+- `IrcConnectionListener` の `onEvent(event:)` はコア側のスレッドから呼ばれます。
+  画面を更新するときはメインスレッドに切り替えてください。
+
+この手順は macOS 27.3（arm64）、Swift 6.4.4、Rust 1.100.1 の組み合わせで確認しました
+（2026-12-26）。Swift から接続を開き、1 行送り、切断するまでを手元の代役サーバーに対して
+実行し、コンパイル時の警告はありませんでした。Xcode のプロジェクトからの利用と、
+実際の IRC サーバーへの接続はまだ確認していません。
 
 実際のサーバーで動作を確かめるには、付属の例を使います。受信した内容が表示され、
 標準入力に打った行がそのまま IRC コマンドとして送られます。

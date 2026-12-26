@@ -13,8 +13,8 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | クレート | 役割 | 状態 |
 | --- | --- | --- |
 | `squircle-proto` | メッセージの解析と組み立て、名前の大文字小文字の対応。I/O なし、依存なし | 実装済み |
-| `squircle-net` | TCP/TLS 接続、行の切り出し、文字コード変換、再接続 | 予定 |
-| `squircle-client` | 接続登録、機能の交渉、チャンネルと参加者の状態管理。I/O なし | 予定 |
+| `squircle-net` | 行の切り出し、文字コード変換（ISO-2022-JP などを含む）、TCP/TLS 接続 | 実装済み |
+| `squircle-client` | 接続登録、機能の交渉、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 予定 |
 | `squircle-store` | 設定とログの保存 | 予定 |
 | `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界 | 予定 |
 
@@ -25,7 +25,7 @@ apps/     OS ごとのアプリ（予定: apps/macos、apps/windows）
 
 ## 開発
 
-Rust 1.85 以降が必要です。
+Rust 1.85 以降と、C コンパイラ（TLS の暗号ライブラリのビルドに使用）が必要です。
 
 ```sh
 cargo test --workspace

@@ -34,3 +34,7 @@ pub const MAX_MESSAGE_BYTES: usize = 512;
 /// Maximum length in bytes of the tag section, including the leading `@` and
 /// the trailing space.
 pub const MAX_TAGS_BYTES: usize = 8191;
+
+/// Maximum length in bytes of the tag data a client may send, not counting
+/// the leading `@` and the trailing space.
+pub const MAX_CLIENT_TAG_DATA_BYTES: usize = 4094;

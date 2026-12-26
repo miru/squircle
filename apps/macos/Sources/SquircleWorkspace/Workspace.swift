@@ -26,21 +26,34 @@ public final class Workspace {
     public private(set) var sessions: [UUID: ConnectionModel] = [:]
     /// The server whose pages are on screen.
     public private(set) var selectedServer: UUID?
+    /// How much older than its arrival a message may be and still count
+    /// as said now. A bouncer plays back what was said while we were away
+    /// when we connect; that is history, and it stays out of `activity`.
+    /// The allowance covers clocks that disagree and a short loss of the
+    /// connection.
+    public static let historyAge: TimeInterval = 120
+    /// What was said lately on every page of every server.
+    public let activity = ActivityFeed()
     /// Called with everything another person says on any server, and the
     /// server it was said on.
     @ObservationIgnored public var onMessage: ((UUID, IncomingMessage) -> Void)?
 
     @ObservationIgnored private let makeSession: @MainActor () -> ConnectionModel
+    @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var started = false
 
-    /// - Parameter makeSession: Makes the connection of one server. Tests
-    ///   pass one that goes nowhere.
+    /// - Parameters:
+    ///   - makeSession: Makes the connection of one server. Tests pass one
+    ///     that goes nowhere.
+    ///   - now: The time. Tests pass a clock of their own.
     public init(
         servers: ServerList,
-        makeSession: @escaping @MainActor () -> ConnectionModel = { ConnectionModel() }
+        makeSession: @escaping @MainActor () -> ConnectionModel = { ConnectionModel() },
+        now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.servers = servers
         self.makeSession = makeSession
+        self.now = now
         matchSessionsToServers()
     }
 
@@ -48,6 +61,20 @@ public final class Workspace {
     public var selection: Place? {
         guard let id = selectedServer, let session = sessions[id] else { return nil }
         return Place(server: id, buffer: session.selectedID)
+    }
+
+    /// What was said lately on the pages other than the one on screen,
+    /// the newest last. What was said on a page that has been removed
+    /// since is left out: there is nowhere to go to from it.
+    public var otherActivity: [ActivityFeed.Entry] {
+        let here = selection
+        var pages: [UUID: Set<BufferID>] = [:]
+        for (id, session) in sessions {
+            pages[id] = Set(session.buffers.map(\.id))
+        }
+        return activity.entries.filter { entry in
+            entry.place != here && pages[entry.place.server]?.contains(entry.place.buffer) == true
+        }
     }
 
     public var selectedProfile: ServerProfile? {
@@ -169,17 +196,38 @@ public final class Workspace {
         try servers.remove(id)
     }
 
+    /// Adds what was said on a server to `activity`, unless it is history.
+    private func note(_ utterance: Utterance, on server: UUID) {
+        let arrived = now()
+        if let sent = utterance.sentAt, arrived.timeIntervalSince(sent) > Self.historyAge {
+            return
+        }
+        activity.add(
+            place: Place(server: server, buffer: utterance.buffer),
+            bufferName: utterance.bufferName,
+            text: utterance.text,
+            // A server whose clock runs ahead does not get to say that
+            // something will be said later.
+            time: min(utterance.sentAt ?? arrived, arrived)
+        )
+    }
+
     /// Gives every saved server a connection and ends those of servers
     /// that are no longer saved.
     private func matchSessionsToServers() {
         let saved = Set(servers.profiles.map(\.id))
         for (id, session) in sessions where !saved.contains(id) {
             session.disconnect()
+            session.onUtterance = nil
             sessions[id] = nil
+            activity.remove(server: id)
         }
         for id in saved where sessions[id] == nil {
             let session = makeSession()
             session.setVisible(false)
+            session.onUtterance = { [weak self] utterance in
+                self?.note(utterance, on: id)
+            }
             session.onIncomingMessage = { [weak self] message in
                 self?.onMessage?(id, message)
             }

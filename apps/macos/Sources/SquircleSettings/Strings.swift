@@ -48,6 +48,12 @@ public enum TextKey: CaseIterable, Sendable {
     // A conversation.
     case message
     case commandPrompt
+    // What is said on the other pages.
+    case otherChannels
+    case otherChannelsEmpty
+    case otherChannelsClear
+    case otherChannelsShow
+    case otherChannelsHide
     // Settings.
     case settingsGeneral
     case settingsAppearance
@@ -257,6 +263,11 @@ public struct Strings: Equatable, Sendable {
         case .closeConversation: "Close Conversation"
         case .message: "Message"
         case .commandPrompt: "/command, such as /join #channel"
+        case .otherChannels: "Other Channels"
+        case .otherChannelsEmpty: "What is said in the channels you are not reading appears here."
+        case .otherChannelsClear: "Clear"
+        case .otherChannelsShow: "Show what is said in other channels"
+        case .otherChannelsHide: "Hide"
         case .settingsGeneral: "General"
         case .settingsAppearance: "Appearance"
         case .language: "Language"
@@ -351,6 +362,11 @@ public struct Strings: Equatable, Sendable {
         case .closeConversation: "会話を閉じる"
         case .message: "メッセージ"
         case .commandPrompt: "/コマンド（例：/join #channel）"
+        case .otherChannels: "ほかのチャンネル"
+        case .otherChannelsEmpty: "いま読んでいないチャンネルの発言が、ここに表示されます。"
+        case .otherChannelsClear: "消去"
+        case .otherChannelsShow: "ほかのチャンネルの発言を表示"
+        case .otherChannelsHide: "隠す"
         case .settingsGeneral: "一般"
         case .settingsAppearance: "表示"
         case .language: "言語"

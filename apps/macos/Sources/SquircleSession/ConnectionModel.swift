@@ -41,6 +41,11 @@ public final class ConnectionModel: IrcConnectionListener {
     /// Notifications are made from it.
     @ObservationIgnored public var onIncomingMessage: ((IncomingMessage) -> Void)?
 
+    /// Told of everything said on the page of a channel or of a person,
+    /// our own words included, as it is added to the page. Not told of
+    /// joins and other events, nor of the server's own page.
+    @ObservationIgnored public var onUtterance: (@MainActor (Utterance) -> Void)?
+
     @ObservationIgnored private let open: ConnectionOpener
     @ObservationIgnored private let linesKeptPerBuffer: Int
     @ObservationIgnored private var connection: (any ConnectionHandle)?
@@ -264,7 +269,11 @@ public final class ConnectionModel: IrcConnectionListener {
                     params: [destination, text]
                 ))
                 // The server does not send our own words back to us.
-                add(.message, "<\(nick)> \(text)", to: page.id)
+                let line = "<\(nick)> \(text)"
+                add(.message, line, to: page.id)
+                onUtterance?(Utterance(
+                    buffer: page.id, bufferName: page.name, text: line, sentAt: nil
+                ))
             case .missingTarget:
                 add(
                     .error,
@@ -402,6 +411,14 @@ public final class ConnectionModel: IrcConnectionListener {
             let beingRead = isVisible && buffers[slot].id == selectedID
             if routed.kind == .message, !beingRead {
                 buffers[slot].unread += 1
+            }
+            if routed.kind == .message {
+                onUtterance?(Utterance(
+                    buffer: buffers[slot].id,
+                    bufferName: buffers[slot].name,
+                    text: routed.text,
+                    sentAt: ServerTime.of(message)
+                ))
             }
             if let onIncomingMessage,
                let incoming = IncomingMessage(

@@ -16,6 +16,16 @@ A record of development. Newest entries first.
   seconds of the server's welcome. Notifications need the app bundle
   (`scripts/build-macos-app.sh`); started with `swift run`, the app does not send them.
   New module `SquircleNotifications`.
+- The macOS app shows what is said elsewhere in a strip below the page being read: the
+  latest lines of every other channel and private conversation, of every connected
+  server, in the order they arrive, each with its time and channel (and the server's name
+  when several servers are saved). A click on a line shows its page. The strip can be
+  dragged taller or shorter by its title bar, hidden, and cleared; it keeps the latest
+  500 lines. What a bouncer plays back when we connect is left out: a message that the
+  server dates more than two minutes before it arrives counts as history (this needs the
+  `server-time` capability, which the core asks for). Compiled without warnings and tested
+  on a Mac (185 of 187 tests pass; the other two cannot write their files in the checking
+  environment and are untouched by this change). Not yet seen on screen.
 - Channels can be added and removed in the list on the left. Each server has a plus button,
   and "Add Channel…" in its menu (right click): type a name, with or without `#`, and the
   channel is joined, shown, and saved with the server, so that it is joined on every later

@@ -47,11 +47,35 @@ public struct FileServerStorage: ServerStorage {
         )
     }
 
-    public func read() throws -> Data? { nil }
+    public func read() throws -> Data? {
+        let files = FileManager.default
+        guard files.fileExists(atPath: url.path) else { return nil }
+        let size = try files.attributesOfItem(atPath: url.path)[.size] as? NSNumber
+        guard (size?.intValue ?? 0) <= Self.largestFile else { throw ServerStorageError.tooLarge }
+        return try Data(contentsOf: url)
+    }
 
-    public func write(_ data: Data) throws {}
+    public func write(_ data: Data) throws {
+        let files = FileManager.default
+        try files.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try data.write(to: url, options: .atomic)
+        // Addresses and nicknames are nobody else's business.
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
 
-    public func setAside() throws {}
+    public func setAside() throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: url.path) else { return }
+        let aside = url.deletingPathExtension().appendingPathExtension("unreadable.json")
+        if files.fileExists(atPath: aside.path) {
+            try files.removeItem(at: aside)
+        }
+        try files.moveItem(at: url, to: aside)
+    }
 }
 
 /// Saved servers kept only for as long as the app runs. For tests.

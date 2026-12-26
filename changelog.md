@@ -6,6 +6,13 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The macOS app keeps a list of servers. Each has its address, nicknames, channels to
+  join, the encodings to send and to read, and whether to connect when the app starts.
+  The list is saved in `~/Library/Application Support/Squircle/servers.json`, readable by
+  the user alone; passwords are kept in the keychain and never in that file. Any number of
+  servers can be connected at once: the left side lists every server with the pages of its
+  connection, which stay readable after the connection ends. The one-off connection form
+  is gone.
 - The macOS app has a settings window (Command-comma) for the whole app: the language of
   the app's texts (same as macOS, English or Japanese), light or dark, a colour theme
   (macOS colours, Paper, Ocean, Forest or Sakura), and the font, size and line spacing of

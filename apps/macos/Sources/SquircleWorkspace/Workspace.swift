@@ -5,7 +5,7 @@ import SquircleServers
 import SquircleSession
 
 /// Everything the window shows: the saved servers and a connection for
-/// each of them.
+/// each of them. Any number of them can be connected at the same time.
 @MainActor
 @Observable
 public final class Workspace {
@@ -21,31 +21,128 @@ public final class Workspace {
     }
 
     public let servers: ServerList
+    /// The connection of each saved server. It is there whether or not it
+    /// is connected, and keeps its pages when the connection ends.
     public private(set) var sessions: [UUID: ConnectionModel] = [:]
+    /// The server whose pages are on screen.
     public private(set) var selectedServer: UUID?
 
+    @ObservationIgnored private let makeSession: @MainActor () -> ConnectionModel
+    @ObservationIgnored private var started = false
+
+    /// - Parameter makeSession: Makes the connection of one server. Tests
+    ///   pass one that goes nowhere.
     public init(
         servers: ServerList,
         makeSession: @escaping @MainActor () -> ConnectionModel = { ConnectionModel() }
     ) {
         self.servers = servers
+        self.makeSession = makeSession
+        matchSessionsToServers()
     }
 
-    public var selection: Place? { nil }
+    /// The page on screen.
+    public var selection: Place? {
+        guard let id = selectedServer, let session = sessions[id] else { return nil }
+        return Place(server: id, buffer: session.selectedID)
+    }
 
-    public var selectedProfile: ServerProfile? { nil }
+    public var selectedProfile: ServerProfile? {
+        selectedServer.flatMap { servers.profile($0) }
+    }
 
-    public var selectedSession: ConnectionModel? { nil }
+    public var selectedSession: ConnectionModel? {
+        selectedServer.flatMap { sessions[$0] }
+    }
 
-    public func select(_ place: Place?) {}
+    /// Shows a page. What is said on the other servers from then on counts
+    /// as unread.
+    public func select(_ place: Place?) {
+        guard let place, let session = sessions[place.server] else {
+            selectedSession?.setVisible(false)
+            selectedServer = nil
+            return
+        }
+        if selectedServer != place.server {
+            selectedSession?.setVisible(false)
+        }
+        selectedServer = place.server
+        session.select(place.buffer)
+        session.setVisible(true)
+    }
 
-    public func connect(_ id: UUID) {}
+    /// Connects a saved server, with its saved password. Does nothing
+    /// while it is already connected.
+    public func connect(_ id: UUID) {
+        guard let profile = servers.profile(id), let session = sessions[id] else { return }
+        let password: String?
+        do {
+            password = try servers.password(for: id)
+        } catch {
+            // Connecting without it would only be refused, or worse, let
+            // us in as somebody else.
+            session.report("The saved password could not be read: \(String(describing: error))")
+            return
+        }
+        session.connect(settings: profile.settings(serverPassword: password), joining: profile.channels)
+    }
 
-    public func disconnect(_ id: UUID) {}
+    public func disconnect(_ id: UUID) {
+        sessions[id]?.disconnect()
+    }
 
-    public func start() {}
+    /// Shows the first server and connects those marked to connect when
+    /// the app starts. Does this once, however often it is called.
+    public func start() {
+        guard !started else { return }
+        started = true
+        if selectedServer == nil, let first = servers.profiles.first {
+            select(Place(server: first.id))
+        }
+        for profile in servers.profiles where profile.connectsAtLaunch {
+            connect(profile.id)
+        }
+    }
 
-    public func save(_ profile: ServerProfile, password: PasswordChange = .keep) throws {}
+    /// Saves a new or changed server. A new one is shown at once.
+    public func save(_ profile: ServerProfile, password: PasswordChange = .keep) throws {
+        let isNew = servers.profile(profile.id) == nil
+        defer {
+            // The server may have been saved even when its password was not.
+            matchSessionsToServers()
+            if isNew, sessions[profile.id] != nil {
+                select(Place(server: profile.id))
+            }
+        }
+        try servers.save(profile, password: password)
+    }
 
-    public func remove(_ id: UUID) throws {}
+    /// Disconnects a server and forgets it, its pages and its password.
+    public func remove(_ id: UUID) throws {
+        defer {
+            matchSessionsToServers()
+            if selectedServer == id || selectedServer == nil {
+                select(servers.profiles.first.map { Place(server: $0.id) })
+            }
+        }
+        try servers.remove(id)
+    }
+
+    /// Gives every saved server a connection and ends those of servers
+    /// that are no longer saved.
+    private func matchSessionsToServers() {
+        let saved = Set(servers.profiles.map(\.id))
+        for (id, session) in sessions where !saved.contains(id) {
+            session.disconnect()
+            sessions[id] = nil
+        }
+        for id in saved where sessions[id] == nil {
+            let session = makeSession()
+            session.setVisible(false)
+            sessions[id] = session
+        }
+        if let id = selectedServer, sessions[id] == nil {
+            selectedServer = nil
+        }
+    }
 }

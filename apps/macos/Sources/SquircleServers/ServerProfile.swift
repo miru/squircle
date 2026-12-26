@@ -60,12 +60,13 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     /// What to call the server in lists: its name, or its address when it
     /// has none.
     public var displayName: String {
-        name
+        name.isEmpty ? host : name
     }
 
     /// The settings to open a connection with.
     public func settings(serverPassword: String?) -> ConnectionSettings {
-        ConnectionSettings(
+        let password = serverPassword ?? ""
+        return ConnectionSettings(
             host: host,
             port: port,
             useTls: useTls,
@@ -73,10 +74,38 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
             altNicks: altNicks,
             username: username,
             realname: realname,
-            serverPassword: nil,
+            serverPassword: password.isEmpty ? nil : password,
             account: nil,
-            sendEncoding: nil,
-            receiveEncoding: nil
+            sendEncoding: sendEncoding.setting,
+            receiveEncoding: receiveEncoding.setting
         )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, host, port, useTls, nick, altNicks, username, realname
+        case sendEncoding, receiveEncoding, channels, connectsAtLaunch
+    }
+
+    /// Reads a profile written by this or an earlier version. Only the
+    /// identifier, the address and the nickname must be there; whatever
+    /// else is missing takes its usual value, so that a file from before a
+    /// field existed still loads.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        host = try values.decode(String.self, forKey: .host)
+        nick = try values.decode(String.self, forKey: .nick)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+        port = try values.decodeIfPresent(UInt16.self, forKey: .port) ?? 6697
+        useTls = try values.decodeIfPresent(Bool.self, forKey: .useTls) ?? true
+        altNicks = try values.decodeIfPresent([String].self, forKey: .altNicks) ?? []
+        username = try values.decodeIfPresent(String.self, forKey: .username) ?? ""
+        realname = try values.decodeIfPresent(String.self, forKey: .realname) ?? ""
+        // An encoding this version does not know is read as UTF-8 rather
+        // than making every saved server unreadable.
+        sendEncoding = (try? values.decode(TextEncodingChoice.self, forKey: .sendEncoding)) ?? .utf8
+        receiveEncoding = (try? values.decode(TextEncodingChoice.self, forKey: .receiveEncoding)) ?? .utf8
+        channels = try values.decodeIfPresent([String].self, forKey: .channels) ?? []
+        connectsAtLaunch = try values.decodeIfPresent(Bool.self, forKey: .connectsAtLaunch) ?? false
     }
 }

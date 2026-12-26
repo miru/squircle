@@ -7,8 +7,29 @@ public enum TextKey: CaseIterable, Sendable {
     case serverPassword
     case serverPasswordPrompt
     case nickname
-    case channel
-    case channelPrompt
+    case optional
+    case serverName
+    case otherNicknames
+    case otherNicknamesPrompt
+    case loginName
+    case realName
+    case channels
+    case channelsPrompt
+    case connectAtLaunch
+    case savedPasswordPrompt
+    case removeSavedPassword
+    case passwordNote
+    case addServer
+    case editServer
+    case deleteServer
+    case deleteServerNote
+    case save
+    case cancel
+    case delete
+    case noServers
+    case noServersNote
+    case chooseServer
+    case notConnected
     case textEncoding
     case sendEncoding
     case receiveEncoding
@@ -85,6 +106,30 @@ public struct Strings: Equatable, Sendable {
         }
     }
 
+    /// Asks whether to delete a saved server.
+    public func deleteConfirmation(name: String) -> String {
+        switch language {
+        case .english: "Delete the server “\(name)”?"
+        case .japanese: "サーバー「\(name)」を削除しますか？"
+        }
+    }
+
+    /// A server could not be saved.
+    public func notSaved(reason: String) -> String {
+        switch language {
+        case .english: "Could not save: \(reason)"
+        case .japanese: "保存できませんでした：\(reason)"
+        }
+    }
+
+    /// A server was saved and its password was not.
+    public func passwordNotSaved(reason: String) -> String {
+        switch language {
+        case .english: "The server was saved, but its password was not: \(reason)"
+        case .japanese: "サーバーは保存しましたが、パスワードは保存できませんでした：\(reason)"
+        }
+    }
+
     /// A size in points.
     public func points(_ value: Double) -> String {
         let number = value == value.rounded() && abs(value) < 1e9
@@ -130,8 +175,29 @@ public struct Strings: Equatable, Sendable {
         case .serverPassword: "Server password"
         case .serverPasswordPrompt: "optional; for ZNC, user:password"
         case .nickname: "Nickname"
-        case .channel: "Channel"
-        case .channelPrompt: "#channel (optional)"
+        case .optional: "optional"
+        case .serverName: "Name"
+        case .otherNicknames: "Other nicknames"
+        case .otherNicknamesPrompt: "tried in turn when the nickname is taken"
+        case .loginName: "Login name"
+        case .realName: "Real name"
+        case .channels: "Channels"
+        case .channelsPrompt: "#one #two, joined when connected"
+        case .connectAtLaunch: "Connect when Squircle starts"
+        case .savedPasswordPrompt: "saved; type a new one to replace it"
+        case .removeSavedPassword: "Remove the saved password"
+        case .passwordNote: "The password is kept in your keychain, not with the other settings."
+        case .addServer: "Add Server…"
+        case .editServer: "Edit Server…"
+        case .deleteServer: "Delete Server…"
+        case .deleteServerNote: "Its saved password and what was said on its pages go with it."
+        case .save: "Save"
+        case .cancel: "Cancel"
+        case .delete: "Delete"
+        case .noServers: "No servers yet"
+        case .noServersNote: "Add a server to connect to."
+        case .chooseServer: "Choose a server on the left"
+        case .notConnected: "not connected"
         case .textEncoding: "Text encoding"
         case .sendEncoding: "Send text as"
         case .receiveEncoding: "Read other text as"
@@ -183,8 +249,29 @@ public struct Strings: Equatable, Sendable {
         case .serverPassword: "サーバーパスワード"
         case .serverPasswordPrompt: "省略可。ZNC では user:password"
         case .nickname: "ニックネーム"
-        case .channel: "チャンネル"
-        case .channelPrompt: "#channel（省略可）"
+        case .optional: "省略可"
+        case .serverName: "名前"
+        case .otherNicknames: "予備のニックネーム"
+        case .otherNicknamesPrompt: "ニックネームが使われているときに順に試します"
+        case .loginName: "ログイン名"
+        case .realName: "実名の欄"
+        case .channels: "チャンネル"
+        case .channelsPrompt: "#one #two（接続したら参加します）"
+        case .connectAtLaunch: "Squircle の起動時に接続する"
+        case .savedPasswordPrompt: "保存済み。変更するときだけ入力"
+        case .removeSavedPassword: "保存したパスワードを削除する"
+        case .passwordNote: "パスワードは、ほかの設定とは別に、キーチェーンに保存します。"
+        case .addServer: "サーバーを追加…"
+        case .editServer: "サーバーを編集…"
+        case .deleteServer: "サーバーを削除…"
+        case .deleteServerNote: "保存したパスワードと、このサーバーのページの内容も消えます。"
+        case .save: "保存"
+        case .cancel: "キャンセル"
+        case .delete: "削除"
+        case .noServers: "サーバーがまだありません"
+        case .noServersNote: "接続するサーバーを追加してください。"
+        case .chooseServer: "左の一覧からサーバーを選んでください"
+        case .notConnected: "未接続"
         case .textEncoding: "文字コード"
         case .sendEncoding: "送信する文字コード"
         case .receiveEncoding: "UTF-8 以外の受信を読む文字コード"

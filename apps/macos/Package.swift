@@ -6,8 +6,9 @@ import PackageDescription
 let package = Package(
     name: "Squircle",
     platforms: [.macOS(.v14)],
-    // The views and the app are left out of this commit: they still use
-    // what the tests in it replace. The next commit brings them back.
+    products: [
+        .executable(name: "Squircle", targets: ["Squircle"]),
+    ],
     targets: [
         // The Rust core as a static library with its C header. Generated.
         .binaryTarget(
@@ -41,6 +42,16 @@ let package = Package(
         // Without any views.
         .target(
             name: "SquircleSettings"
+        ),
+        // The views.
+        .target(
+            name: "SquircleUI",
+            dependencies: ["SquircleServers", "SquircleSession", "SquircleSettings", "SquircleWorkspace"]
+        ),
+        // The app itself: only the entry point.
+        .executableTarget(
+            name: "Squircle",
+            dependencies: ["SquircleServers", "SquircleSettings", "SquircleUI", "SquircleWorkspace"]
         ),
         // Stand-ins that the tests of several modules share.
         .target(

@@ -213,6 +213,28 @@ pub enum ConnectionEvent {
         /// Why, in English, for diagnostics.
         description: String,
     },
+    /// We joined a channel.
+    ChannelJoined {
+        /// The channel's name.
+        channel: String,
+    },
+    /// We are no longer in a channel: we left it or were removed from it.
+    ChannelLeft {
+        /// The channel's name.
+        channel: String,
+    },
+    /// A channel's topic was learned, set or cleared.
+    TopicChanged {
+        /// The channel's name.
+        channel: String,
+        /// The topic now. Absent when there is none.
+        topic: Option<String>,
+    },
+    /// Our own nickname changed after registration.
+    NickChanged {
+        /// Our new nickname.
+        nick: String,
+    },
     /// The connection is over. This is always the last event.
     Disconnected {
         /// Why.
@@ -250,8 +272,8 @@ impl ConnectionEvent {
     /// Turns an engine event into the event the user interface sees.
     ///
     /// Gives `None` for the events that are not part of this API yet:
-    /// those about channels and about a change of our own nickname. The
-    /// messages behind them still arrive as [`ConnectionEvent::Received`].
+    /// changes to who is in a channel. The messages behind them still
+    /// arrive as [`ConnectionEvent::Received`].
     pub(crate) fn from_engine(event: EngineEvent) -> Option<Self> {
         Some(match event {
             EngineEvent::Connected => Self::Connected,
@@ -294,11 +316,11 @@ impl ConnectionEvent {
             },
             Event::NickRejected { rejected, trying } => Self::NickRejected { rejected, trying },
             Event::ServerError(text) => Self::ServerError { text },
-            Event::Joined { .. }
-            | Event::Left { .. }
-            | Event::MembersChanged { .. }
-            | Event::TopicChanged { .. }
-            | Event::NickChanged { .. } => return None,
+            Event::Joined { channel } => Self::ChannelJoined { channel },
+            Event::Left { channel } => Self::ChannelLeft { channel },
+            Event::TopicChanged { channel, topic } => Self::TopicChanged { channel, topic },
+            Event::NickChanged { nick } => Self::NickChanged { nick },
+            Event::MembersChanged { .. } => return None,
         })
     }
 }
@@ -338,29 +360,49 @@ mod tests {
             Some(ConnectionEvent::Connected)
         );
 
-        // Channel tracking is not exposed to user interfaces yet.
-        for event in [
-            Event::Joined {
+        let convert = |event| ConnectionEvent::from_engine(EngineEvent::Session(event));
+        assert_eq!(
+            convert(Event::Joined {
+                channel: "#rust".into()
+            }),
+            Some(ConnectionEvent::ChannelJoined {
+                channel: "#rust".into()
+            })
+        );
+        assert_eq!(
+            convert(Event::Left {
+                channel: "#rust".into()
+            }),
+            Some(ConnectionEvent::ChannelLeft {
+                channel: "#rust".into()
+            })
+        );
+        assert_eq!(
+            convert(Event::TopicChanged {
                 channel: "#rust".into(),
-            },
-            Event::Left {
+                topic: Some("Fearless concurrency".into()),
+            }),
+            Some(ConnectionEvent::TopicChanged {
                 channel: "#rust".into(),
-            },
-            Event::MembersChanged {
-                channel: "#rust".into(),
-            },
-            Event::TopicChanged {
-                channel: "#rust".into(),
-            },
-            Event::NickChanged {
-                nick: "alicia".into(),
-            },
-        ] {
-            assert_eq!(
-                ConnectionEvent::from_engine(EngineEvent::Session(event)),
-                None
-            );
-        }
+                topic: Some("Fearless concurrency".into()),
+            })
+        );
+        assert_eq!(
+            convert(Event::NickChanged {
+                nick: "alicia".into()
+            }),
+            Some(ConnectionEvent::NickChanged {
+                nick: "alicia".into()
+            })
+        );
+
+        // Who is in a channel is not part of this API yet.
+        assert_eq!(
+            convert(Event::MembersChanged {
+                channel: "#rust".into()
+            }),
+            None
+        );
     }
 
     #[test]

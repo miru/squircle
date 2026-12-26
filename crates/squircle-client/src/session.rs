@@ -3,7 +3,7 @@
 use squircle_proto::Message;
 
 use crate::caps::{self, Capabilities};
-use crate::channels::{Change, Channels};
+use crate::channels::{Change, Channel, Channels};
 use crate::config::Config;
 use crate::isupport::Isupport;
 use crate::sasl;
@@ -67,11 +67,12 @@ pub enum Event {
         /// The channel's name.
         channel: String,
     },
-    /// A channel's topic was learned, set or cleared. The new topic is in
-    /// [`Session::channels`].
+    /// A channel's topic was learned, set or cleared.
     TopicChanged {
         /// The channel's name.
         channel: String,
+        /// The topic now, or `None` when there is none.
+        topic: Option<String>,
     },
     /// Our own nickname changed after registration.
     NickChanged {
@@ -406,7 +407,14 @@ impl Session {
                 Change::Joined(channel) => Event::Joined { channel },
                 Change::Left(channel) => Event::Left { channel },
                 Change::Members(channel) => Event::MembersChanged { channel },
-                Change::Topic(channel) => Event::TopicChanged { channel },
+                Change::Topic(channel) => {
+                    let topic = self
+                        .channels
+                        .get(&channel)
+                        .and_then(Channel::topic)
+                        .map(str::to_owned);
+                    Event::TopicChanged { channel, topic }
+                }
             }));
     }
 
@@ -537,7 +545,8 @@ mod tests {
         assert_eq!(
             events(&mut session, ":srv 332 alice #rust :Fearless concurrency"),
             [Event::TopicChanged {
-                channel: "#rust".into()
+                channel: "#rust".into(),
+                topic: Some("Fearless concurrency".into()),
             }]
         );
         assert_eq!(
@@ -561,6 +570,20 @@ mod tests {
             }]
         );
         assert!(session.channels().is_empty());
+    }
+
+    #[test]
+    fn a_cleared_topic_is_reported_as_none() {
+        let mut session = registered();
+        feed(&mut session, ":alice!a@host JOIN #rust");
+        feed(&mut session, ":srv 332 alice #rust :Fearless concurrency");
+        assert_eq!(
+            events(&mut session, ":bob!b@host TOPIC #rust :"),
+            [Event::TopicChanged {
+                channel: "#rust".into(),
+                topic: None,
+            }]
+        );
     }
 
     #[test]

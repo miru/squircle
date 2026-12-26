@@ -17,7 +17,7 @@ below it. Replacing one part therefore does not ripple into the others.
 | --- | --- | --- |
 | `squircle-proto` | Parsing and building messages, case mapping of names. No I/O, no dependencies | Implemented |
 | `squircle-net` | Line framing, text encoding conversion (including ISO-2022-JP), TCP/TLS connections | Implemented |
-| `squircle-client` | Registration, capability negotiation, SASL authentication, channel and member state, reconnection policy. No I/O | Partly implemented (registration, capability negotiation and SASL authentication) |
+| `squircle-client` | Registration, capability negotiation, SASL authentication, channel and member state, reconnection policy. No I/O | Partly implemented (registration, capability negotiation, SASL authentication, channel and member state; no reconnection policy yet) |
 | `squircle-engine` | Runs the state machine over a connection; accepts commands and reports events | Implemented |
 | `squircle-store` | Storage for settings and logs | Planned |
 | `squircle-ffi` | The API exposed to user interfaces; the boundary called from Swift and C# (bindings generated with UniFFI) | Implemented (use from Swift verified on macOS; C# not started) |

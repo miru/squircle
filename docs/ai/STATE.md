@@ -7,7 +7,10 @@
 
 - Rust のコア 5 クレート（`squircle-proto`、`squircle-net`、`squircle-client`、
   `squircle-engine`、`squircle-ffi`）が main にある
-- テストは 117 件（単体 115、文書内 2）。Linux の CI と macOS（arm64）の両方で全件合格
+- テストは 147 件（単体 145、文書内 2）。Linux で全件合格。macOS（arm64）で確認したのは、
+  チャンネルの状態管理を入れる前の 117 件
+- `squircle-client` は、参加しているチャンネルの参加者、権限の記号、トピックと、自分の
+  ニックネームの変更を追う（`Session::channels()`）
 - CI（GitHub Actions）は書式、clippy、テスト、Swift バインディングの生成を実行する
 - 生成した Swift バインディングは macOS で警告なしにコンパイルでき、Swift から接続、
   送信、切断までが手元の代役サーバーに対して動いた（手順は README）
@@ -21,7 +24,8 @@
 ## まだ無いもの
 
 - macOS アプリ（`apps/macos`）と Windows アプリ
-- チャンネルと参加者の状態管理、再接続の方針、定期的な PING（`squircle-client`）
+- チャンネルの状態を UI に渡す API（`squircle-ffi`。今は該当する出来事を渡していない。D12）
+- 再接続の方針、定期的な PING（`squircle-client`）
 - 設定とログの保存（`squircle-store`）
 - 仕様書
 - 依存の脆弱性とライセンスの検査
@@ -38,4 +42,4 @@
 ## 次の作業の候補
 
 - macOS アプリの最小の骨組み（接続し、受信を表示し、1 行送る）
-- `squircle-client` のチャンネルと参加者の状態管理
+- チャンネルの状態を UI に渡す API の案を作り、ユーザーに示す（D12）

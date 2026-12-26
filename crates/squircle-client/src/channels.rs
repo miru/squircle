@@ -1,0 +1,809 @@
+//! The channels we are in, and who is in them with us.
+
+use std::collections::BTreeMap;
+
+use squircle_proto::{CaseMapping, Message};
+
+use crate::isupport::Isupport;
+
+/// Someone in a channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    nick: String,
+    prefixes: String,
+}
+
+impl Member {
+    /// The nickname, as the server last wrote it.
+    pub fn nick(&self) -> &str {
+        &self.nick
+    }
+
+    /// The rank symbols this member holds in the channel, highest first:
+    /// `"@"` for an operator, `"@+"` for an operator who also has voice,
+    /// and an empty string for nobody in particular.
+    ///
+    /// Servers list every rank only when the `multi-prefix` capability is
+    /// on; without it, the list of names gives just the highest.
+    pub fn prefixes(&self) -> &str {
+        &self.prefixes
+    }
+}
+
+/// A channel we are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Channel {
+    name: String,
+    mapping: CaseMapping,
+    topic: Option<String>,
+    members: BTreeMap<String, Member>,
+    /// The list of names being received, until the server says it is
+    /// complete.
+    incoming: Option<BTreeMap<String, Member>>,
+}
+
+impl Channel {
+    /// The channel's name, as the server wrote it when we joined.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The topic, or `None` when there is none or it is not yet known.
+    pub fn topic(&self) -> Option<&str> {
+        self.topic.as_deref()
+    }
+
+    /// Everyone in the channel, in alphabetical order of nickname.
+    pub fn members(&self) -> impl Iterator<Item = &Member> {
+        self.members.values()
+    }
+
+    /// How many people are in the channel.
+    pub fn member_count(&self) -> usize {
+        self.members.len()
+    }
+
+    /// The member with this nickname, compared the way the server
+    /// compares nicknames.
+    pub fn member(&self, nick: &str) -> Option<&Member> {
+        self.members.get(&self.mapping.fold(nick))
+    }
+
+    fn new(name: &str, mapping: CaseMapping) -> Self {
+        Self {
+            name: name.to_owned(),
+            mapping,
+            topic: None,
+            members: BTreeMap::new(),
+            incoming: None,
+        }
+    }
+
+    /// The current members, and the list being received if there is one.
+    /// A change is applied to both so that it survives the list's arrival.
+    fn lists(&mut self) -> impl Iterator<Item = &mut BTreeMap<String, Member>> {
+        std::iter::once(&mut self.members).chain(self.incoming.as_mut())
+    }
+
+    /// Adds someone without a rank. Returns whether the members changed.
+    fn add(&mut self, nick: &str) -> bool {
+        let key = self.mapping.fold(nick);
+        let mut changed = false;
+        for (index, list) in self.lists().enumerate() {
+            if !list.contains_key(&key) {
+                let member = Member {
+                    nick: nick.to_owned(),
+                    prefixes: String::new(),
+                };
+                list.insert(key.clone(), member);
+                changed |= index == 0;
+            }
+        }
+        changed
+    }
+
+    /// Removes someone. Returns whether the members changed.
+    fn remove(&mut self, nick: &str) -> bool {
+        let key = self.mapping.fold(nick);
+        let mut changed = false;
+        for (index, list) in self.lists().enumerate() {
+            changed |= list.remove(&key).is_some() && index == 0;
+        }
+        changed
+    }
+
+    /// Gives someone a new nickname. Returns whether the members changed.
+    fn rename(&mut self, old: &str, new: &str) -> bool {
+        let old_key = self.mapping.fold(old);
+        let new_key = self.mapping.fold(new);
+        let mut changed = false;
+        for (index, list) in self.lists().enumerate() {
+            if let Some(mut member) = list.remove(&old_key) {
+                new.clone_into(&mut member.nick);
+                list.insert(new_key.clone(), member);
+                changed |= index == 0;
+            }
+        }
+        changed
+    }
+
+    /// Gives or takes a rank. `order` lists every rank symbol, highest
+    /// first. Returns whether the members changed.
+    fn set_rank(&mut self, nick: &str, symbol: char, give: bool, order: &str) -> bool {
+        let key = self.mapping.fold(nick);
+        let mut changed = false;
+        for (index, list) in self.lists().enumerate() {
+            let Some(member) = list.get_mut(&key) else {
+                continue;
+            };
+            let has = member.prefixes.contains(symbol);
+            if give && !has {
+                member.prefixes.push(symbol);
+                member.prefixes = in_rank_order(&member.prefixes, order);
+            } else if !give && has {
+                member.prefixes.retain(|held| held != symbol);
+            } else {
+                continue;
+            }
+            changed |= index == 0;
+        }
+        changed
+    }
+
+    /// Adds the names of one `RPL_NAMREPLY` to the list being received.
+    fn receive_names(&mut self, names: &str, rank_symbols: &str) {
+        let mapping = self.mapping;
+        let incoming = self.incoming.get_or_insert_with(BTreeMap::new);
+        for name in names.split(' ') {
+            let nick = name.trim_start_matches(|c| rank_symbols.contains(c));
+            let prefixes = &name[..name.len() - nick.len()];
+            // With `userhost-in-names` a name is followed by its address.
+            let nick = nick.split('!').next().unwrap_or(nick);
+            if nick.is_empty() {
+                continue;
+            }
+            let member = Member {
+                nick: nick.to_owned(),
+                prefixes: in_rank_order(prefixes, rank_symbols),
+            };
+            incoming.insert(mapping.fold(nick), member);
+        }
+    }
+
+    /// Reads the changes of rank out of a `MODE` message's mode string and
+    /// arguments. Returns whether the members changed.
+    fn apply_modes(&mut self, modes: &str, arguments: &[String], isupport: &Isupport) -> bool {
+        let (rank_modes, rank_symbols) = isupport.prefix();
+        let [list, always, when_set, _] = isupport.chanmodes();
+        let mut arguments = arguments.iter();
+        let mut give = true;
+        let mut changed = false;
+        for mode in modes.chars() {
+            match mode {
+                '+' => give = true,
+                '-' => give = false,
+                _ => {
+                    let rank = rank_modes.chars().position(|known| known == mode);
+                    let symbol = rank.and_then(|index| rank_symbols.chars().nth(index));
+                    if let Some(symbol) = symbol {
+                        let Some(nick) = arguments.next() else {
+                            break;
+                        };
+                        changed |= self.set_rank(nick, symbol, give, rank_symbols);
+                    } else if list.contains(mode)
+                        || always.contains(mode)
+                        || (give && when_set.contains(mode))
+                    {
+                        // Not a rank, but it uses up an argument.
+                        if arguments.next().is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// Sorts rank symbols highest first, following `order`, and drops repeats.
+fn in_rank_order(prefixes: &str, order: &str) -> String {
+    let rank = |symbol: char| order.chars().position(|known| known == symbol);
+    let mut symbols: Vec<char> = prefixes.chars().collect();
+    symbols.sort_by_key(|&symbol| rank(symbol).unwrap_or(usize::MAX));
+    symbols.dedup();
+    symbols.into_iter().collect()
+}
+
+/// What changed when a message was applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// We joined this channel.
+    Joined(String),
+    /// We are no longer in this channel.
+    Left(String),
+    /// The people in this channel, or their ranks, changed.
+    Members(String),
+    /// This channel's topic changed.
+    Topic(String),
+}
+
+/// The channels we are in.
+///
+/// Names are compared the way the server compares them, so `#Rust` and
+/// `#rust` are one channel.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Channels {
+    mapping: CaseMapping,
+    joined: BTreeMap<String, Channel>,
+}
+
+impl Channels {
+    /// The channel with this name, if we are in it.
+    pub fn get(&self, name: &str) -> Option<&Channel> {
+        self.joined.get(&self.mapping.fold(name))
+    }
+
+    /// Every channel we are in, in alphabetical order.
+    pub fn iter(&self) -> impl Iterator<Item = &Channel> {
+        self.joined.values()
+    }
+
+    /// How many channels we are in.
+    pub fn len(&self) -> usize {
+        self.joined.len()
+    }
+
+    /// Whether we are in no channel at all.
+    pub fn is_empty(&self) -> bool {
+        self.joined.is_empty()
+    }
+
+    /// Changes how names are compared, when the server announces its rule.
+    /// What is already known is filed again under the new rule.
+    pub(crate) fn set_casemapping(&mut self, mapping: CaseMapping) {
+        if mapping == self.mapping {
+            return;
+        }
+        self.mapping = mapping;
+        let refile = |members: BTreeMap<String, Member>| {
+            members
+                .into_values()
+                .map(|member| (mapping.fold(&member.nick), member))
+                .collect()
+        };
+        self.joined = std::mem::take(&mut self.joined)
+            .into_values()
+            .map(|mut channel| {
+                channel.mapping = mapping;
+                channel.members = refile(channel.members);
+                channel.incoming = channel.incoming.map(refile);
+                (mapping.fold(&channel.name), channel)
+            })
+            .collect();
+    }
+
+    /// Applies one message from the server and says what it changed.
+    /// `own_nick` is our nickname before this message.
+    pub(crate) fn handle(
+        &mut self,
+        message: &Message,
+        own_nick: &str,
+        isupport: &Isupport,
+    ) -> Vec<Change> {
+        let mut changes = Vec::new();
+        let params = &message.params;
+        let source = message.source.as_ref().map(|source| source.name.as_str());
+
+        match message.command.as_str() {
+            "JOIN" => {
+                // :nick!user@host JOIN <channel>
+                let (Some(nick), Some(names)) = (source, params.first()) else {
+                    return changes;
+                };
+                for name in names.split(',').filter(|name| !name.is_empty()) {
+                    let key = self.mapping.fold(name);
+                    if self.mapping.eq(nick, own_nick) {
+                        if !self.joined.contains_key(&key) {
+                            let mut channel = Channel::new(name, self.mapping);
+                            channel.add(nick);
+                            self.joined.insert(key, channel);
+                            changes.push(Change::Joined(name.to_owned()));
+                        }
+                    } else if let Some(channel) = self.joined.get_mut(&key) {
+                        if channel.add(nick) {
+                            changes.push(Change::Members(channel.name.clone()));
+                        }
+                    }
+                }
+            }
+            "PART" => {
+                // :nick!user@host PART <channel> [<reason>]
+                let (Some(nick), Some(names)) = (source, params.first()) else {
+                    return changes;
+                };
+                for name in names.split(',') {
+                    self.leave(name, nick, own_nick, &mut changes);
+                }
+            }
+            "KICK" => {
+                // :nick!user@host KICK <channel> <kicked> [<reason>]
+                if let [name, kicked, ..] = params.as_slice() {
+                    self.leave(name, kicked, own_nick, &mut changes);
+                }
+            }
+            "QUIT" => {
+                // :nick!user@host QUIT [<reason>]
+                let Some(nick) = source else {
+                    return changes;
+                };
+                for channel in self.joined.values_mut() {
+                    if channel.remove(nick) {
+                        changes.push(Change::Members(channel.name.clone()));
+                    }
+                }
+            }
+            "NICK" => {
+                // :old!user@host NICK <new>
+                let (Some(old), Some(new)) = (source, params.first()) else {
+                    return changes;
+                };
+                for channel in self.joined.values_mut() {
+                    if channel.rename(old, new) {
+                        changes.push(Change::Members(channel.name.clone()));
+                    }
+                }
+            }
+            "353" => {
+                // 353 <me> <symbol> <channel> :<names>
+                if let [_, .., name, names] = params.as_slice() {
+                    if let Some(channel) = self.joined.get_mut(&self.mapping.fold(name)) {
+                        channel.receive_names(names, isupport.prefix().1);
+                    }
+                }
+            }
+            "366" => {
+                // 366 <me> <channel> :End of /NAMES list
+                let channel = params
+                    .get(1)
+                    .and_then(|name| self.joined.get_mut(&self.mapping.fold(name)));
+                if let Some(channel) = channel {
+                    if let Some(complete) = channel.incoming.take() {
+                        channel.members = complete;
+                        changes.push(Change::Members(channel.name.clone()));
+                    }
+                }
+            }
+            "332" => {
+                // 332 <me> <channel> :<topic>
+                if let [_, name, topic, ..] = params.as_slice() {
+                    self.set_topic(name, Some(topic), &mut changes);
+                }
+            }
+            "331" => {
+                // 331 <me> <channel> :No topic is set
+                if let [_, name, ..] = params.as_slice() {
+                    self.set_topic(name, None, &mut changes);
+                }
+            }
+            "TOPIC" => {
+                // :nick!user@host TOPIC <channel> :<topic>
+                if let Some(name) = params.first() {
+                    self.set_topic(name, params.get(1), &mut changes);
+                }
+            }
+            "MODE" => {
+                // :nick!user@host MODE <target> <modes> [<argument>...]
+                if let [name, modes, arguments @ ..] = params.as_slice() {
+                    if let Some(channel) = self.joined.get_mut(&self.mapping.fold(name)) {
+                        if channel.apply_modes(modes, arguments, isupport) {
+                            changes.push(Change::Members(channel.name.clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        changes
+    }
+
+    /// Takes `nick` out of a channel; if that is us, the channel goes too.
+    fn leave(&mut self, name: &str, nick: &str, own_nick: &str, changes: &mut Vec<Change>) {
+        let key = self.mapping.fold(name);
+        if self.mapping.eq(nick, own_nick) {
+            if let Some(channel) = self.joined.remove(&key) {
+                changes.push(Change::Left(channel.name));
+            }
+        } else if let Some(channel) = self.joined.get_mut(&key) {
+            if channel.remove(nick) {
+                changes.push(Change::Members(channel.name.clone()));
+            }
+        }
+    }
+
+    /// Records a channel's topic. An empty topic means there is none.
+    fn set_topic(&mut self, name: &str, topic: Option<&String>, changes: &mut Vec<Change>) {
+        if let Some(channel) = self.joined.get_mut(&self.mapping.fold(name)) {
+            channel.topic = topic.filter(|topic| !topic.is_empty()).cloned();
+            changes.push(Change::Topic(channel.name.clone()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A set of channels along with what the server said about itself.
+    struct Fixture {
+        channels: Channels,
+        isupport: Isupport,
+        nick: &'static str,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                channels: Channels::default(),
+                isupport: Isupport::default(),
+                nick: "alice",
+            }
+        }
+
+        fn with_isupport(tokens: &[&str]) -> Self {
+            let mut fixture = Self::new();
+            fixture.isupport.apply(tokens.iter().copied());
+            fixture
+                .channels
+                .set_casemapping(fixture.isupport.casemapping());
+            fixture
+        }
+
+        fn feed(&mut self, line: &str) -> Vec<Change> {
+            let message = Message::parse(line).unwrap();
+            self.channels.handle(&message, self.nick, &self.isupport)
+        }
+
+        /// The members of a channel as `prefixes` + `nick`, in order.
+        fn members(&self, channel: &str) -> Vec<String> {
+            self.channels
+                .get(channel)
+                .unwrap_or_else(|| panic!("not in {channel}"))
+                .members()
+                .map(|member| format!("{}{}", member.prefixes(), member.nick()))
+                .collect()
+        }
+
+        /// Joins `#rust` and receives its list of names.
+        fn in_rust() -> Self {
+            let mut fixture = Self::new();
+            fixture.feed(":alice!a@host JOIN #rust");
+            fixture.feed(":srv 353 alice = #rust :alice @bob +carol");
+            fixture.feed(":srv 366 alice #rust :End of /NAMES list.");
+            fixture
+        }
+    }
+
+    fn joined(name: &str) -> Change {
+        Change::Joined(name.to_owned())
+    }
+
+    fn left(name: &str) -> Change {
+        Change::Left(name.to_owned())
+    }
+
+    fn members(name: &str) -> Change {
+        Change::Members(name.to_owned())
+    }
+
+    fn topic(name: &str) -> Change {
+        Change::Topic(name.to_owned())
+    }
+
+    #[test]
+    fn starts_in_no_channel() {
+        let fixture = Fixture::new();
+        assert!(fixture.channels.is_empty());
+        assert_eq!(fixture.channels.len(), 0);
+        assert!(fixture.channels.get("#rust").is_none());
+    }
+
+    #[test]
+    fn joining_adds_the_channel_with_us_in_it() {
+        let mut fixture = Fixture::new();
+        assert_eq!(fixture.feed(":alice!a@host JOIN #Rust"), [joined("#Rust")]);
+
+        assert_eq!(fixture.channels.len(), 1);
+        let channel = fixture.channels.get("#rust").unwrap();
+        assert_eq!(channel.name(), "#Rust");
+        assert_eq!(channel.topic(), None);
+        assert_eq!(fixture.members("#rust"), ["alice"]);
+    }
+
+    #[test]
+    fn someone_elses_join_to_a_channel_we_are_not_in_is_ignored() {
+        let mut fixture = Fixture::new();
+        assert_eq!(fixture.feed(":bob!b@host JOIN #rust"), []);
+        assert!(fixture.channels.is_empty());
+    }
+
+    #[test]
+    fn the_list_of_names_replaces_the_members_once_complete() {
+        let mut fixture = Fixture::new();
+        fixture.feed(":alice!a@host JOIN #rust");
+
+        // The list can come in several replies and is used only when whole.
+        assert_eq!(fixture.feed(":srv 353 alice = #rust :alice @bob"), []);
+        assert_eq!(fixture.members("#rust"), ["alice"]);
+        assert_eq!(fixture.feed(":srv 353 alice = #rust :+carol"), []);
+        assert_eq!(
+            fixture.feed(":srv 366 alice #rust :End of /NAMES list."),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+        assert_eq!(fixture.channels.get("#rust").unwrap().member_count(), 3);
+    }
+
+    #[test]
+    fn a_later_list_of_names_drops_people_it_does_not_mention() {
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":srv 353 alice = #rust :alice @bob");
+        fixture.feed(":srv 366 alice #rust :End of /NAMES list.");
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob"]);
+    }
+
+    #[test]
+    fn names_for_a_channel_we_are_not_in_are_ignored() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(fixture.feed(":srv 353 alice = #other :dave erin"), []);
+        assert_eq!(fixture.feed(":srv 366 alice #other :End"), []);
+        assert!(fixture.channels.get("#other").is_none());
+        // The end of a list that never started changes nothing either.
+        assert_eq!(fixture.feed(":srv 366 alice #rust :End"), []);
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn names_can_carry_several_ranks_and_a_host() {
+        let mut fixture = Fixture::with_isupport(&["PREFIX=(qaohv)~&@%+"]);
+        fixture.feed(":alice!a@host JOIN #rust");
+        fixture.feed(":srv 353 alice @ #rust :~@bob!b@example.net %+carol alice");
+        fixture.feed(":srv 366 alice #rust :End");
+        assert_eq!(fixture.members("#rust"), ["alice", "~@bob", "%+carol"]);
+    }
+
+    #[test]
+    fn others_come_and_go() {
+        let mut fixture = Fixture::in_rust();
+
+        assert_eq!(fixture.feed(":dave!d@host JOIN #rust"), [members("#rust")]);
+        assert_eq!(
+            fixture.members("#rust"),
+            ["alice", "@bob", "+carol", "dave"]
+        );
+
+        assert_eq!(
+            fixture.feed(":dave!d@host PART #rust :bye"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+
+        // Leaving a channel twice, or one we are not in, changes nothing.
+        assert_eq!(fixture.feed(":dave!d@host PART #rust"), []);
+        assert_eq!(fixture.feed(":dave!d@host PART #other"), []);
+    }
+
+    #[test]
+    fn joining_again_keeps_the_rank() {
+        // Some servers repeat a JOIN, for instance when an account changes.
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(fixture.feed(":bob!b@host JOIN #rust"), []);
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn our_own_part_leaves_the_channel() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(fixture.feed(":alice!a@host PART #RUST"), [left("#rust")]);
+        assert!(fixture.channels.is_empty());
+    }
+
+    #[test]
+    fn a_kick_removes_the_person_named() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(
+            fixture.feed(":bob!b@host KICK #rust carol :enough"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob"]);
+
+        assert_eq!(
+            fixture.feed(":bob!b@host KICK #rust Alice :you too"),
+            [left("#rust")]
+        );
+        assert!(fixture.channels.is_empty());
+    }
+
+    #[test]
+    fn a_quit_removes_the_person_from_every_channel() {
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":alice!a@host JOIN #go");
+        fixture.feed(":srv 353 alice = #go :alice bob");
+        fixture.feed(":srv 366 alice #go :End");
+        fixture.feed(":alice!a@host JOIN #quiet");
+
+        assert_eq!(
+            fixture.feed(":bob!b@host QUIT :gone"),
+            [members("#go"), members("#rust")]
+        );
+        assert_eq!(fixture.members("#go"), ["alice"]);
+        assert_eq!(fixture.members("#rust"), ["alice", "+carol"]);
+        assert_eq!(fixture.members("#quiet"), ["alice"]);
+    }
+
+    #[test]
+    fn a_nick_change_follows_the_person_and_keeps_the_rank() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(fixture.feed(":bob!b@host NICK :robert"), [members("#rust")]);
+        assert_eq!(fixture.members("#rust"), ["alice", "+carol", "@robert"]);
+
+        // A change of letter case only is still a change of how it is shown.
+        assert_eq!(
+            fixture.feed(":robert!b@host NICK Robert"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "+carol", "@Robert"]);
+
+        // Someone we share no channel with changes nothing.
+        assert_eq!(fixture.feed(":zed!z@host NICK zoe"), []);
+    }
+
+    #[test]
+    fn the_topic_is_learned_set_and_cleared() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(
+            fixture.feed(":srv 332 alice #rust :Fearless concurrency"),
+            [topic("#rust")]
+        );
+        assert_eq!(
+            fixture.channels.get("#rust").unwrap().topic(),
+            Some("Fearless concurrency")
+        );
+
+        assert_eq!(
+            fixture.feed(":bob!b@host TOPIC #rust :Zero-cost abstractions"),
+            [topic("#rust")]
+        );
+        assert_eq!(
+            fixture.channels.get("#rust").unwrap().topic(),
+            Some("Zero-cost abstractions")
+        );
+
+        assert_eq!(fixture.feed(":bob!b@host TOPIC #rust :"), [topic("#rust")]);
+        assert_eq!(fixture.channels.get("#rust").unwrap().topic(), None);
+
+        fixture.feed(":srv 332 alice #rust :Back again");
+        assert_eq!(
+            fixture.feed(":srv 331 alice #rust :No topic is set"),
+            [topic("#rust")]
+        );
+        assert_eq!(fixture.channels.get("#rust").unwrap().topic(), None);
+
+        // Topics of channels we are not in are not ours to keep.
+        assert_eq!(fixture.feed(":srv 332 alice #other :Elsewhere"), []);
+    }
+
+    #[test]
+    fn modes_give_and_take_ranks() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(
+            fixture.feed(":bob!b@host MODE #rust +o carol"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "@+carol"]);
+
+        assert_eq!(
+            fixture.feed(":bob!b@host MODE #rust -v+v carol alice"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["+alice", "@bob", "@carol"]);
+
+        // Giving a rank someone already has changes nothing.
+        assert_eq!(fixture.feed(":bob!b@host MODE #rust +o carol"), []);
+    }
+
+    #[test]
+    fn modes_with_parameters_do_not_shift_the_names() {
+        let mut fixture = Fixture::in_rust();
+        // k and b take a parameter when set and when removed, l only when
+        // set, and m and n never do.
+        assert_eq!(
+            fixture.feed(":bob!b@host MODE #rust +kmlo secret 10 carol"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "@+carol"]);
+
+        assert_eq!(
+            fixture.feed(":bob!b@host MODE #rust -lk+bv secret *!*@bad alice"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["+alice", "@bob", "@+carol"]);
+
+        // Modes that touch no one, or that run out of parameters, change
+        // nothing.
+        assert_eq!(fixture.feed(":bob!b@host MODE #rust +nt"), []);
+        assert_eq!(fixture.feed(":bob!b@host MODE #rust +o"), []);
+        assert_eq!(fixture.feed(":bob!b@host MODE #rust +o nobody"), []);
+    }
+
+    #[test]
+    fn our_own_user_modes_are_not_channel_modes() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(fixture.feed(":alice MODE alice :+i"), []);
+        assert_eq!(fixture.feed(":bob!b@host MODE #other +o alice"), []);
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn changes_during_a_list_of_names_are_not_lost() {
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":srv 353 alice = #rust :alice @bob +carol");
+        fixture.feed(":dave!d@host JOIN #rust");
+        fixture.feed(":carol!c@host PART #rust");
+        fixture.feed(":srv 366 alice #rust :End");
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "dave"]);
+    }
+
+    #[test]
+    fn names_follow_the_servers_case_rule() {
+        // Under rfc1459, the default, [ and { are the same letter.
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":dave[w]!d@host JOIN #RUST");
+        assert_eq!(
+            fixture.feed(":DAVE{W}!d@host PART #rust"),
+            [members("#rust")]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+
+        // Under ascii they are different.
+        let mut fixture = Fixture::with_isupport(&["CASEMAPPING=ascii"]);
+        fixture.feed(":alice!a@host JOIN #rust");
+        fixture.feed(":dave[w]!d@host JOIN #rust");
+        assert_eq!(fixture.feed(":dave{w}!d@host PART #rust"), []);
+        assert_eq!(fixture.members("#rust"), ["alice", "dave[w]"]);
+    }
+
+    #[test]
+    fn a_new_case_rule_is_applied_to_what_is_already_known() {
+        let mut fixture = Fixture::new();
+        fixture.feed(":alice!a@host JOIN #a[1]");
+        fixture.feed(":dave[w]!d@host JOIN #a[1]");
+        assert!(fixture.channels.get("#A{1}").is_some());
+
+        fixture.channels.set_casemapping(CaseMapping::Ascii);
+        assert!(fixture.channels.get("#A{1}").is_none());
+        let channel = fixture.channels.get("#A[1]").unwrap();
+        assert_eq!(channel.member("DAVE[W]").unwrap().nick(), "dave[w]");
+        assert!(channel.member("dave{w}").is_none());
+    }
+
+    #[test]
+    fn messages_that_are_too_short_are_ignored() {
+        let mut fixture = Fixture::in_rust();
+        for line in [
+            "JOIN #rust",
+            ":dave!d@host JOIN",
+            ":dave!d@host PART",
+            ":bob!b@host KICK #rust",
+            ":bob!b@host NICK",
+            ":srv 353 alice",
+            ":srv 366 alice",
+            ":srv 332 alice #rust",
+            ":bob!b@host TOPIC",
+            ":bob!b@host MODE #rust",
+        ] {
+            assert_eq!(fixture.feed(line), [], "{line}");
+        }
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+}

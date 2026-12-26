@@ -55,6 +55,44 @@ impl Isupport {
     pub fn chantypes(&self) -> &str {
         self.get("CHANTYPES").unwrap_or("#&")
     }
+
+    /// The channel membership ranks, as `(modes, symbols)` with the highest
+    /// rank first: `("ov", "@+")` means mode `o` shows as `@` and mode `v`
+    /// as `+`. Both strings have the same number of characters.
+    ///
+    /// Falls back to operators and voice when the server does not say, or
+    /// says something unreadable. A server can announce that it has none.
+    pub fn prefix(&self) -> (&str, &str) {
+        const DEFAULT: (&str, &str) = ("ov", "@+");
+        let Some(value) = self.get("PREFIX") else {
+            return DEFAULT;
+        };
+        if value.is_empty() {
+            return ("", "");
+        }
+        value
+            .strip_prefix('(')
+            .and_then(|rest| rest.split_once(')'))
+            .filter(|(modes, symbols)| modes.chars().count() == symbols.chars().count())
+            .unwrap_or(DEFAULT)
+    }
+
+    /// The channel modes in their four groups: modes that manage a list
+    /// and always take a parameter, modes that always take a parameter,
+    /// modes that take one only when being set, and modes that take none.
+    ///
+    /// Falls back to the modes of the original protocol when the server
+    /// does not say.
+    pub fn chanmodes(&self) -> [&str; 4] {
+        let Some(value) = self.get("CHANMODES") else {
+            return ["b", "k", "l", "imnpst"];
+        };
+        let mut groups = [""; 4];
+        for (group, modes) in groups.iter_mut().zip(value.split(',')) {
+            *group = modes;
+        }
+        groups
+    }
 }
 
 /// Reverses the `\xHH` escaping of token values.
@@ -120,6 +158,45 @@ mod tests {
         let mut isupport = Isupport::default();
         isupport.apply(["CASEMAPPING=rfc7613"]);
         assert_eq!(isupport.casemapping(), CaseMapping::Rfc1459);
+    }
+
+    #[test]
+    fn reads_membership_prefixes() {
+        let mut isupport = Isupport::default();
+        assert_eq!(isupport.prefix(), ("ov", "@+"));
+
+        isupport.apply(["PREFIX=(qaohv)~&@%+"]);
+        assert_eq!(isupport.prefix(), ("qaohv", "~&@%+"));
+
+        // A server can say that it has no prefixes at all.
+        isupport.apply(["PREFIX="]);
+        assert_eq!(isupport.prefix(), ("", ""));
+        isupport.apply(["PREFIX"]);
+        assert_eq!(isupport.prefix(), ("", ""));
+    }
+
+    #[test]
+    fn unreadable_prefixes_use_the_default() {
+        for broken in ["PREFIX=ov@+", "PREFIX=(ov)@", "PREFIX=(ov", "PREFIX=(o)@+"] {
+            let mut isupport = Isupport::default();
+            isupport.apply([broken]);
+            assert_eq!(isupport.prefix(), ("ov", "@+"), "{broken}");
+        }
+    }
+
+    #[test]
+    fn reads_channel_mode_groups() {
+        let mut isupport = Isupport::default();
+        assert_eq!(isupport.chanmodes(), ["b", "k", "l", "imnpst"]);
+
+        isupport.apply(["CHANMODES=beI,k,l,BCMNORScimnpstz"]);
+        assert_eq!(isupport.chanmodes(), ["beI", "k", "l", "BCMNORScimnpstz"]);
+
+        // Missing groups are empty and extra groups are ignored.
+        isupport.apply(["CHANMODES=b,k"]);
+        assert_eq!(isupport.chanmodes(), ["b", "k", "", ""]);
+        isupport.apply(["CHANMODES=b,k,l,imnpst,x,y"]);
+        assert_eq!(isupport.chanmodes(), ["b", "k", "l", "imnpst"]);
     }
 
     #[test]

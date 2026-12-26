@@ -3,6 +3,7 @@
 use squircle_proto::Message;
 
 use crate::caps::{self, Capabilities};
+use crate::channels::{Change, Channels};
 use crate::config::Config;
 use crate::isupport::Isupport;
 use crate::sasl;
@@ -50,6 +51,33 @@ pub enum Event {
     },
     /// The server reported a fatal error and is closing the connection.
     ServerError(String),
+    /// We joined a channel. It is now in [`Session::channels`].
+    Joined {
+        /// The channel's name.
+        channel: String,
+    },
+    /// We are no longer in a channel: we left it or were removed from it.
+    Left {
+        /// The channel's name.
+        channel: String,
+    },
+    /// The people in a channel, or their ranks, changed. The new list is
+    /// in [`Session::channels`].
+    MembersChanged {
+        /// The channel's name.
+        channel: String,
+    },
+    /// A channel's topic was learned, set or cleared. The new topic is in
+    /// [`Session::channels`].
+    TopicChanged {
+        /// The channel's name.
+        channel: String,
+    },
+    /// Our own nickname changed after registration.
+    NickChanged {
+        /// Our new nickname.
+        nick: String,
+    },
 }
 
 /// Why logging in failed.
@@ -92,6 +120,7 @@ pub struct Session {
     phase: Phase,
     caps: Capabilities,
     isupport: Isupport,
+    channels: Channels,
     nick: String,
     /// How many nicknames have been refused so far.
     nicks_refused: usize,
@@ -109,6 +138,7 @@ impl Session {
             phase: Phase::Idle,
             caps: Capabilities::default(),
             isupport: Isupport::default(),
+            channels: Channels::default(),
             nicks_refused: 0,
             account: None,
             sasl_response_sent: false,
@@ -182,6 +212,9 @@ impl Session {
             }
             _ => {}
         }
+        if self.phase == Phase::Registered {
+            self.track(message, &mut actions);
+        }
         actions
     }
 
@@ -209,6 +242,11 @@ impl Session {
     /// What the server has announced about itself.
     pub fn isupport(&self) -> &Isupport {
         &self.isupport
+    }
+
+    /// The channels we are in, with their members and topics.
+    pub fn channels(&self) -> &Channels {
+        &self.channels
     }
 
     fn is_registering(&self) -> bool {
@@ -342,6 +380,34 @@ impl Session {
         if let Some(tokens) = message.params.get(1..end) {
             self.isupport.apply(tokens.iter().map(String::as_str));
         }
+        self.channels.set_casemapping(self.isupport.casemapping());
+    }
+
+    /// Keeps our nickname and the channels we are in up to date.
+    fn track(&mut self, message: &Message, actions: &mut Actions) {
+        let changes = self.channels.handle(message, &self.nick, &self.isupport);
+
+        if message.command == "NICK" {
+            // :old!user@host NICK <new>
+            let old = message.source.as_ref().map(|source| source.name.as_str());
+            if let (Some(old), Some(new)) = (old, message.params.first()) {
+                if self.isupport.casemapping().eq(old, &self.nick) {
+                    self.nick.clone_from(new);
+                    actions
+                        .events
+                        .push(Event::NickChanged { nick: new.clone() });
+                }
+            }
+        }
+
+        actions
+            .events
+            .extend(changes.into_iter().map(|change| match change {
+                Change::Joined(channel) => Event::Joined { channel },
+                Change::Left(channel) => Event::Left { channel },
+                Change::Members(channel) => Event::MembersChanged { channel },
+                Change::Topic(channel) => Event::TopicChanged { channel },
+            }));
     }
 
     fn on_nick_rejected(&mut self, message: &Message, actions: &mut Actions) {
@@ -435,6 +501,136 @@ mod tests {
             password: "sesame".into(),
         });
         config
+    }
+
+    /// A session that the server has welcomed as `alice`.
+    fn registered() -> Session {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        feed(&mut session, ":srv 001 alice :Welcome");
+        session
+    }
+
+    fn events(session: &mut Session, line: &str) -> Vec<Event> {
+        let (sent, events) = feed(session, line);
+        assert_eq!(sent, Vec::<String>::new(), "{line}");
+        events
+    }
+
+    fn members_changed(channel: &str) -> Event {
+        Event::MembersChanged {
+            channel: channel.into(),
+        }
+    }
+
+    #[test]
+    fn tracks_the_channels_we_are_in() {
+        let mut session = registered();
+        assert!(session.channels().is_empty());
+
+        assert_eq!(
+            events(&mut session, ":alice!a@host JOIN #rust"),
+            [Event::Joined {
+                channel: "#rust".into()
+            }]
+        );
+        assert_eq!(
+            events(&mut session, ":srv 332 alice #rust :Fearless concurrency"),
+            [Event::TopicChanged {
+                channel: "#rust".into()
+            }]
+        );
+        assert_eq!(
+            events(&mut session, ":srv 353 alice = #rust :alice @bob"),
+            []
+        );
+        assert_eq!(
+            events(&mut session, ":srv 366 alice #rust :End of /NAMES list."),
+            [members_changed("#rust")]
+        );
+
+        let channel = session.channels().get("#RUST").unwrap();
+        assert_eq!(channel.topic(), Some("Fearless concurrency"));
+        assert_eq!(channel.member("Bob").unwrap().prefixes(), "@");
+        assert_eq!(channel.member_count(), 2);
+
+        assert_eq!(
+            events(&mut session, ":bob!b@host KICK #rust alice :out"),
+            [Event::Left {
+                channel: "#rust".into()
+            }]
+        );
+        assert!(session.channels().is_empty());
+    }
+
+    #[test]
+    fn follows_our_own_change_of_nickname() {
+        let mut session = registered();
+        feed(&mut session, ":alice!a@host JOIN #rust");
+
+        assert_eq!(
+            events(&mut session, ":Alice!a@host NICK :alicia"),
+            [
+                Event::NickChanged {
+                    nick: "alicia".into()
+                },
+                members_changed("#rust"),
+            ]
+        );
+        assert_eq!(session.nick(), "alicia");
+
+        // What happens to the new nickname now happens to us.
+        assert_eq!(
+            events(&mut session, ":alicia!a@host PART #rust"),
+            [Event::Left {
+                channel: "#rust".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn someone_elses_change_of_nickname_is_not_ours() {
+        let mut session = registered();
+        feed(&mut session, ":alice!a@host JOIN #rust");
+        feed(&mut session, ":bob!b@host JOIN #rust");
+
+        assert_eq!(
+            events(&mut session, ":bob!b@host NICK robert"),
+            [members_changed("#rust")]
+        );
+        assert_eq!(session.nick(), "alice");
+        assert_eq!(events(&mut session, ":zed!z@host NICK zoe"), []);
+    }
+
+    #[test]
+    fn compares_channel_names_the_way_the_server_does() {
+        let mut session = registered();
+        feed(&mut session, ":alice!a@host JOIN #a[1]");
+        assert!(session.channels().get("#A{1}").is_some());
+
+        // The rule can arrive after we have joined; it still applies.
+        feed(
+            &mut session,
+            ":srv 005 alice CASEMAPPING=ascii PREFIX=(qov)~@+ :are supported",
+        );
+        assert!(session.channels().get("#A{1}").is_none());
+        assert!(session.channels().get("#A[1]").is_some());
+
+        // The server's own list of ranks is used from then on.
+        feed(&mut session, ":srv 353 alice = #a[1] :~alice +bob");
+        feed(&mut session, ":srv 366 alice #a[1] :End");
+        let channel = session.channels().get("#a[1]").unwrap();
+        assert_eq!(channel.member("alice").unwrap().prefixes(), "~");
+    }
+
+    #[test]
+    fn does_not_track_channels_before_registration() {
+        let mut session = Session::new(Config::new("alice"));
+        session.start();
+        assert_eq!(feed(&mut session, ":alice!a@host JOIN #rust"), nothing());
+        assert_eq!(feed(&mut session, ":alice!a@host NICK alicia"), nothing());
+        assert!(session.channels().is_empty());
+        assert_eq!(session.nick(), "alice");
     }
 
     #[test]

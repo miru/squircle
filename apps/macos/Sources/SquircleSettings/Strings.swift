@@ -16,6 +16,7 @@ public enum TextKey: CaseIterable, Sendable {
     case channels
     case channelsPrompt
     case connectAtLaunch
+    case reconnectAutomatically
     case savedPasswordPrompt
     case removeSavedPassword
     case passwordNote
@@ -30,6 +31,7 @@ public enum TextKey: CaseIterable, Sendable {
     case noServersNote
     case chooseServer
     case notConnected
+    case waitingToReconnect
     case textEncoding
     case sendEncoding
     case receiveEncoding
@@ -184,6 +186,7 @@ public struct Strings: Equatable, Sendable {
         case .channels: "Channels"
         case .channelsPrompt: "#one #two, joined when connected"
         case .connectAtLaunch: "Connect when Squircle starts"
+        case .reconnectAutomatically: "Reconnect when the connection is lost"
         case .savedPasswordPrompt: "saved; type a new one to replace it"
         case .removeSavedPassword: "Remove the saved password"
         case .passwordNote: "The password is kept in your keychain, not with the other settings."
@@ -198,6 +201,7 @@ public struct Strings: Equatable, Sendable {
         case .noServersNote: "Add a server to connect to."
         case .chooseServer: "Choose a server on the left"
         case .notConnected: "not connected"
+        case .waitingToReconnect: "waiting to reconnect"
         case .textEncoding: "Text encoding"
         case .sendEncoding: "Send text as"
         case .receiveEncoding: "Read other text as"
@@ -258,6 +262,7 @@ public struct Strings: Equatable, Sendable {
         case .channels: "チャンネル"
         case .channelsPrompt: "#one #two（接続したら参加します）"
         case .connectAtLaunch: "Squircle の起動時に接続する"
+        case .reconnectAutomatically: "接続が切れたら自動的に再接続する"
         case .savedPasswordPrompt: "保存済み。変更するときだけ入力"
         case .removeSavedPassword: "保存したパスワードを削除する"
         case .passwordNote: "パスワードは、ほかの設定とは別に、キーチェーンに保存します。"
@@ -272,6 +277,7 @@ public struct Strings: Equatable, Sendable {
         case .noServersNote: "接続するサーバーを追加してください。"
         case .chooseServer: "左の一覧からサーバーを選んでください"
         case .notConnected: "未接続"
+        case .waitingToReconnect: "再接続を待っています"
         case .textEncoding: "文字コード"
         case .sendEncoding: "送信する文字コード"
         case .receiveEncoding: "UTF-8 以外の受信を読む文字コード"

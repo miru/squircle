@@ -112,6 +112,22 @@ import Testing
         #expect(changed.nick == "alicia")
     }
 
+    @Test func reconnectingIsOnUntilSwitchedOff() throws {
+        var draft = ServerDraft()
+        draft.host = "irc.example.net"
+        draft.nick = "alice"
+        #expect(draft.reconnects)
+        #expect(try #require(draft.profile()).reconnects)
+
+        draft.reconnects = false
+        #expect(try #require(draft.profile()).reconnects == false)
+
+        // A saved choice comes back into the form.
+        let saved = ServerProfile(host: "irc.example.net", nick: "alice", reconnects: false)
+        #expect(ServerDraft(editing: saved).reconnects == false)
+        #expect(ServerDraft(editing: saved).profile() == saved)
+    }
+
     @Test func aNewServerGetsAnIdentifierOfItsOwn() throws {
         let first = try #require(filled().profile())
         let second = try #require(filled().profile())

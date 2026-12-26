@@ -6,6 +6,23 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- A lost connection is taken up again by itself. The core waits 5 seconds before the
+  first new attempt and twice as long after each failure, up to 5 minutes; a session that
+  stayed connected for a minute makes the wait short again. It goes back into the channels
+  it was in, including one asked for just before the loss. It stops when you disconnect,
+  and after the server has closed the connection three times in a row before welcoming us
+  (what a wrong password looks like). Channels that need a key are not rejoined.
+- A connection that has died without the system noticing is now detected: after 90
+  seconds of silence the core asks the server to answer, and after another 60 seconds of
+  silence it treats the connection as lost.
+- The macOS app saves, for each server, whether to reconnect (on unless switched off, also
+  for servers saved before). While waiting, the window title says so, the server's page
+  says when the next attempt is, and what is typed is not sent. Disconnect stops the
+  attempts.
+- `squircle-engine`: `spawn_with_policy`, `Policy`, `KeepAlive`, `Reconnect`; events
+  `Lost` and `Reconnecting`; `Disconnect::TimedOut`; `SendFailure::NotConnected`.
+  `squircle-ffi`: `ConnectionSettings.reconnect`, events `ConnectionLost` and
+  `Reconnecting`, `DisconnectReason::TimedOut`.
 - The macOS app keeps a list of servers. Each has its address, nicknames, channels to
   join, the encodings to send and to read, and whether to connect when the app starts.
   The list is saved in `~/Library/Application Support/Squircle/servers.json`, readable by

@@ -83,6 +83,25 @@ import Testing
         #expect(profile.receiveEncoding == .utf8)
         #expect(profile.channels.isEmpty)
         #expect(profile.connectsAtLaunch == false)
+        // A server saved before reconnecting existed is reconnected to.
+        #expect(profile.reconnects)
+    }
+
+    @Test func aServerIsReconnectedToUnlessToldOtherwise() {
+        var profile = ServerProfile(host: "irc.example.net", nick: "alice")
+        #expect(profile.reconnects)
+        #expect(profile.settings(serverPassword: nil).reconnect)
+
+        profile.reconnects = false
+        #expect(profile.settings(serverPassword: nil).reconnect == false)
+    }
+
+    @Test func theChoiceNotToReconnectIsSaved() throws {
+        let profile = ServerProfile(host: "irc.example.net", nick: "alice", reconnects: false)
+        let data = try JSONEncoder().encode(profile)
+        let read = try JSONDecoder().decode(ServerProfile.self, from: data)
+        #expect(read.reconnects == false)
+        #expect(read == profile)
     }
 
     @Test func anEncodingThisVersionDoesNotKnowIsReadAsUtf8() throws {

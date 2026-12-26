@@ -1,7 +1,9 @@
 //! Plain data that crosses the language boundary, and its conversions.
 
+use std::time::Duration;
+
 use squircle_client::{AuthFailure, Config, Event, SaslPlain};
-use squircle_engine::{Disconnect, EngineEvent};
+use squircle_engine::{Disconnect, EngineEvent, Policy, Reconnect};
 use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
 use squircle_proto::{Message, Source, Tag};
 
@@ -35,6 +37,16 @@ pub struct ConnectionSettings {
     /// always read as UTF-8. Leave empty for UTF-8, which reads the rest as
     /// Windows-1252. This does not follow `send_encoding`.
     pub receive_encoding: Option<String>,
+    /// Whether to connect again, and go back into the channels we were in,
+    /// when the connection is lost or cannot be opened. The wait starts at
+    /// a few seconds and grows with each failure, up to a few minutes.
+    pub reconnect: bool,
+}
+
+/// A length of time in whole seconds, rounded up.
+fn whole_seconds(time: Duration) -> u32 {
+    let seconds = time.as_secs() + u64::from(time.subsec_nanos() > 0);
+    u32::try_from(seconds).unwrap_or(u32::MAX)
 }
 
 /// The name of an encoding as given in the settings; UTF-8 when left empty.
@@ -64,6 +76,14 @@ impl std::fmt::Debug for Account {
 }
 
 impl ConnectionSettings {
+    /// How the connection is to be looked after.
+    pub(crate) fn policy(&self) -> Policy {
+        Policy {
+            reconnect: self.reconnect.then(Reconnect::default),
+            ..Policy::default()
+        }
+    }
+
     /// Splits the settings into what the transport and the session need.
     /// Returns a description of the problem when a setting is unusable.
     pub(crate) fn into_parts(self) -> Result<(ConnectOptions, Config), String> {
@@ -252,7 +272,24 @@ pub enum ConnectionEvent {
         /// Our new nickname.
         nick: String,
     },
-    /// The connection is over. This is always the last event.
+    /// The connection ended, or could not be opened, and will be tried
+    /// again. Only reported when the settings ask for reconnecting. What
+    /// was known about channels is out of date from here on: we are in
+    /// none until [`ConnectionEvent::ChannelJoined`] says so again.
+    ConnectionLost {
+        /// Why.
+        reason: DisconnectReason,
+        /// Details in English, for diagnostics.
+        description: String,
+        /// How long until the next attempt, rounded up to whole seconds.
+        retry_in_seconds: u32,
+    },
+    /// The wait is over and a new connection is being opened. Followed by
+    /// [`ConnectionEvent::Connected`] or another
+    /// [`ConnectionEvent::ConnectionLost`].
+    Reconnecting,
+    /// The connection is over and will not be tried again. This is always
+    /// the last event.
     Disconnected {
         /// Why.
         reason: DisconnectReason,
@@ -283,6 +320,20 @@ pub enum DisconnectReason {
     ClosedByServer,
     /// The connection broke.
     ConnectionLost,
+    /// The server stopped answering.
+    TimedOut,
+}
+
+impl From<&Disconnect> for DisconnectReason {
+    fn from(disconnect: &Disconnect) -> Self {
+        match disconnect {
+            Disconnect::ConnectFailed(_) => Self::ConnectFailed,
+            Disconnect::Quit => Self::Quit,
+            Disconnect::ClosedByServer => Self::ClosedByServer,
+            Disconnect::Io(_) => Self::ConnectionLost,
+            Disconnect::TimedOut => Self::TimedOut,
+        }
+    }
 }
 
 impl ConnectionEvent {
@@ -308,14 +359,18 @@ impl ConnectionEvent {
                 message: message.into(),
                 description: failure.to_string(),
             },
-            EngineEvent::Disconnected(disconnect) => Self::Disconnected {
+            EngineEvent::Lost {
+                disconnect,
+                retry_in,
+            } => Self::ConnectionLost {
+                reason: (&disconnect).into(),
                 description: disconnect.to_string(),
-                reason: match disconnect {
-                    Disconnect::ConnectFailed(_) => DisconnectReason::ConnectFailed,
-                    Disconnect::Quit => DisconnectReason::Quit,
-                    Disconnect::ClosedByServer => DisconnectReason::ClosedByServer,
-                    Disconnect::Io(_) => DisconnectReason::ConnectionLost,
-                },
+                retry_in_seconds: whole_seconds(retry_in),
+            },
+            EngineEvent::Reconnecting => Self::Reconnecting,
+            EngineEvent::Disconnected(disconnect) => Self::Disconnected {
+                reason: (&disconnect).into(),
+                description: disconnect.to_string(),
             },
         })
     }
@@ -359,7 +414,48 @@ mod tests {
             account: None,
             send_encoding: None,
             receive_encoding: None,
+            reconnect: false,
         }
+    }
+
+    #[test]
+    fn reconnecting_is_asked_for_in_the_settings() {
+        assert_eq!(settings().policy().reconnect, None);
+        let persistent = ConnectionSettings {
+            reconnect: true,
+            ..settings()
+        };
+        assert_eq!(persistent.policy().reconnect, Some(Reconnect::default()));
+        // Either way a dead connection is noticed.
+        assert_eq!(
+            persistent.policy().keep_alive,
+            settings().policy().keep_alive
+        );
+    }
+
+    #[test]
+    fn a_lost_connection_is_reported_with_the_wait_before_the_next_attempt() {
+        let lost = EngineEvent::Lost {
+            disconnect: Disconnect::TimedOut,
+            retry_in: Duration::from_millis(4_200),
+        };
+        match ConnectionEvent::from_engine(lost) {
+            Some(ConnectionEvent::ConnectionLost {
+                reason,
+                description,
+                retry_in_seconds,
+            }) => {
+                assert_eq!(reason, DisconnectReason::TimedOut);
+                assert_eq!(description, "the server stopped answering");
+                // Rounded up: saying "in 4 seconds" and taking longer is worse.
+                assert_eq!(retry_in_seconds, 5);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(
+            ConnectionEvent::from_engine(EngineEvent::Reconnecting),
+            Some(ConnectionEvent::Reconnecting)
+        );
     }
 
     #[test]

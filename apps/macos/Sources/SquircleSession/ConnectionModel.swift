@@ -18,6 +18,9 @@ public final class ConnectionModel: IrcConnectionListener {
         case connecting
         /// The server knows us under this nickname.
         case registered(nick: String)
+        /// The connection was lost, or could not be opened, and the core
+        /// will open it again shortly.
+        case waitingToReconnect(reason: String)
         /// The connection has ended.
         case disconnected(reason: String)
     }
@@ -147,6 +150,19 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.error, "Not connected.", to: page.id)
             return
         }
+        if case .waitingToReconnect = phase {
+            if case .raw(let line) = outgoing,
+               line.split(separator: " ").first?.uppercased() == "QUIT" {
+                // There is no server to say it to, but what it asks for
+                // can be done: stop trying.
+                connection.quit(reason: nil)
+                return
+            }
+            // The core would only hand it back. Saying so here keeps the
+            // words from being shown as said.
+            add(.error, "Not connected. Squircle is trying to connect again.", to: page.id)
+            return
+        }
         do {
             switch outgoing {
             case .raw(let line):
@@ -173,7 +189,8 @@ public final class ConnectionModel: IrcConnectionListener {
         }
     }
 
-    /// Leaves the server. The connection ends when the core reports it.
+    /// Leaves the server, or stops trying to get back to it. The connection
+    /// ends when the core reports it.
     public func disconnect() {
         connection?.quit(reason: nil)
     }
@@ -241,6 +258,20 @@ public final class ConnectionModel: IrcConnectionListener {
                 phase = .registered(nick: given)
             }
             add(.status, "You are now known as \(given)", to: .server)
+        case .connectionLost(let reason, let description, let seconds):
+            // The connection object stays: the core opens the next
+            // connection on it, and goes back into the channels by itself.
+            phase = .waitingToReconnect(reason: description)
+            for slot in buffers.indices {
+                buffers[slot].isJoined = false
+            }
+            let wait = seconds == 1 ? "1 second" : "\(seconds) seconds"
+            // An attempt that failed had no connection to lose.
+            let what = reason == .connectFailed ? "Could not connect" : "Connection lost"
+            add(.status, "\(what): \(description). Trying again in \(wait).", to: .server)
+        case .reconnecting:
+            phase = .connecting
+            add(.status, "Connecting again", to: .server)
         case .disconnected(_, let description):
             connection = nil
             phase = .disconnected(reason: description)

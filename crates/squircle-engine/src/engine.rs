@@ -504,11 +504,7 @@ where
                                 match &event {
                                     Event::Registered { .. } => {
                                         registered_at = Some(Instant::now());
-                                        replies.extend(
-                                            pending
-                                                .iter()
-                                                .map(|channel| Message::new("JOIN", [channel])),
-                                        );
+                                        replies.extend(joins(&pending));
                                     }
                                     Event::Joined { .. } => {
                                         pending.retain(|channel| {
@@ -605,11 +601,10 @@ fn note_channels(pending: &mut Vec<String>, message: &Message) {
     let Some(names) = message.params.first() else {
         return;
     };
-    // `JOIN 0` leaves every channel and names none.
-    for name in names
-        .split(',')
-        .filter(|name| !name.is_empty() && *name != "0")
-    {
+    // `JOIN 0` leaves every channel and names none. A name with a space
+    // cannot be sent, and would take the names sent with it down too.
+    let usable = |name: &&str| !name.is_empty() && *name != "0" && !name.contains(' ');
+    for name in names.split(',').filter(usable) {
         let known = pending
             .iter()
             .position(|channel| channel.eq_ignore_ascii_case(name));
@@ -621,6 +616,29 @@ fn note_channels(pending: &mut Vec<String>, message: &Message) {
             _ => {}
         }
     }
+}
+
+/// The `JOIN` messages that take us into these channels, with as many
+/// names on a line as fit comfortably: a line for each channel would look
+/// like flooding to a server, which would throw us out again.
+fn joins(channels: &[String]) -> Vec<Message> {
+    /// Well inside the 510 bytes a line may have.
+    const ROOM: usize = 400;
+    let mut messages = Vec::new();
+    let mut names = String::new();
+    for channel in channels {
+        if !names.is_empty() && names.len() + 1 + channel.len() > ROOM {
+            messages.push(Message::new("JOIN", [std::mem::take(&mut names)]));
+        }
+        if !names.is_empty() {
+            names.push(',');
+        }
+        names.push_str(channel);
+    }
+    if !names.is_empty() {
+        messages.push(Message::new("JOIN", [names]));
+    }
+    messages
 }
 
 /// The sending side as the loop sees it.
@@ -982,11 +1000,50 @@ mod tests {
 
         let mut server = dial.server().await;
         server.register().await;
-        server.expect("JOIN #late").await;
-        server.expect("JOIN #Later").await;
+        server.expect("JOIN #late,#Later").await;
         // Nothing twice, and nothing else: the next line is our answer.
         server.say("PING :done").await;
         server.expect("PONG done").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejoins_many_channels_on_few_lines() {
+        let (_handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+        let channels: Vec<String> = (0..60).map(|n| format!("#channel-number-{n:02}")).collect();
+        for channel in &channels {
+            server.say(&format!(":alice!a@host JOIN {channel}")).await;
+        }
+        server.say("PING :done").await;
+        server.expect("PONG done").await;
+        drop(server);
+        lost(&mut events).await;
+
+        // A line for each channel would look like flooding to the server,
+        // which would throw us out again.
+        let mut server = dial.server().await;
+        server.register().await;
+        server.say("PING :done").await;
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            server.reader.read_line(&mut line).await.unwrap();
+            if line == "PONG done\r\n" {
+                break;
+            }
+            lines.push(line);
+        }
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        let mut rejoined = Vec::new();
+        for line in &lines {
+            assert!(line.len() <= 512, "{line:?}");
+            let names = line.strip_prefix("JOIN ").unwrap().trim_end();
+            rejoined.extend(names.split(',').map(str::to_owned));
+        }
+        rejoined.sort();
+        assert_eq!(rejoined, channels);
     }
 
     #[tokio::test(start_paused = true)]

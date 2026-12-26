@@ -16,6 +16,14 @@ A record of development. Newest entries first.
   `server-time` capability, which the core asks for). Compiled without warnings and tested
   on a Mac (127 of 129 tests pass; the other two cannot write their files in the checking
   environment and are untouched by this change). Not yet seen on screen.
+- Channels can be added and removed in the list on the left. Each server has a plus button,
+  and "Add Channel…" in its menu (right click): type a name, with or without `#`, and the
+  channel is joined, shown, and saved with the server, so that it is joined on every later
+  connection. A channel's menu has "Leave and Remove Channel": it leaves the channel
+  (`PART`), removes its page and takes it off the server's saved channels, so that neither a
+  reconnection nor the next connection goes back into it. A conversation with a person has
+  "Close Conversation". Through a bouncer such as ZNC, leaving also makes the bouncer drop
+  the channel (per ZNC's FAQ). Not yet tried on screen or on a real server.
 - The app has an icon: a speech bubble in the shape of a squircle with a hash sign cut out,
   on teal. It is kept as an Icon Composer file in `apps/macos/Icon/AppIcon.icon`.
   `scripts/build-macos-app.sh` builds `target/Squircle.app` with the icon, an `Info.plist`

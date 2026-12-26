@@ -138,6 +138,17 @@ private func said(
         #expect(workspace.otherActivity.first?.time == clock.now)
     }
 
+    @Test func whatWasSaidOnARemovedPageIsNoLongerListed() async throws {
+        let (workspace, _) = try await busyWorkspace()
+        let session = try #require(workspace.sessions[cafe.id])
+        session.onEvent(event: said(by: "carol", in: "#swift", "going"))
+        session.onEvent(event: said(by: "bob", in: "alice", "staying"))
+        #expect(await waitUntil(seconds: 3) { workspace.activity.entries.count == 2 })
+
+        session.close(BufferID(name: "#swift"))
+        #expect(workspace.otherActivity.map(\.text) == ["<bob> staying"])
+    }
+
     @Test func removingAServerTakesItsEntriesAway() async throws {
         let (workspace, _) = try await busyWorkspace()
         workspace.sessions[cafe.id]?.onEvent(event: said(by: "carol", in: "#swift", "cafe"))

@@ -26,6 +26,22 @@ struct ConnectView: View {
                 TextField("Nickname", text: $draft.nick)
                 TextField("Channel", text: $draft.channel, prompt: Text("#channel (optional)"))
             }
+            Section {
+                Picker("Send text as", selection: $draft.sendEncoding) {
+                    ForEach(TextEncodingChoice.allCases) { choice in
+                        Text(choice.name).tag(choice)
+                    }
+                }
+                Picker("Read other text as", selection: $draft.receiveEncoding) {
+                    ForEach(TextEncodingChoice.allCases) { choice in
+                        Text(choice.name).tag(choice)
+                    }
+                }
+            } header: {
+                Text("Text encoding")
+            } footer: {
+                Text("Received text that is valid UTF-8 is always read as UTF-8. Japanese networks often use ISO-2022-JP.")
+            }
             if let notice {
                 Section {
                     Text("Disconnected: \(notice)")

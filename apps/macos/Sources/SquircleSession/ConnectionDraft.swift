@@ -11,9 +11,16 @@ public struct ConnectionDraft: Equatable, Sendable {
     /// `user/network:password` here. Kept only for as long as the form is
     /// on screen; it is never written anywhere.
     public var serverPassword = ""
-    /// The encoding to send text in.
-    public var sendEncoding = TextEncodingChoice.utf8
+    /// The encoding to send text in. Choosing it also chooses how to read,
+    /// for as long as the two were the same: a network that sends one
+    /// encoding nearly always expects it back.
+    public var sendEncoding = TextEncodingChoice.utf8 {
+        didSet {
+            if receiveEncoding == oldValue { receiveEncoding = sendEncoding }
+        }
+    }
     /// The encoding in which to read received text that is not UTF-8.
+    /// Text that is valid UTF-8 is always read as UTF-8.
     public var receiveEncoding = TextEncodingChoice.utf8
     /// A channel to join once connected. Optional.
     public var channel = ""
@@ -48,8 +55,8 @@ public struct ConnectionDraft: Equatable, Sendable {
             // As typed: spaces can be part of a password.
             serverPassword: serverPassword.isEmpty ? nil : serverPassword,
             account: nil,
-            sendEncoding: nil,
-            receiveEncoding: nil
+            sendEncoding: sendEncoding.setting,
+            receiveEncoding: receiveEncoding.setting
         )
     }
 }

@@ -6,6 +6,16 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The connection form of the macOS app lets you choose the text encoding to send in and
+  the one to read in (UTF-8, ISO-2022-JP, Shift_JIS, EUC-JP). Until now the app always
+  used UTF-8, so Japanese on networks that use ISO-2022-JP was unreadable. A message that
+  could not be sent because the encoding lacks one of its characters is reported on the
+  page it was typed on.
+- `squircle-ffi`: `ConnectionSettings` has `send_encoding` and `receive_encoding` in place
+  of `legacy_encoding`. The two are independent.
+- `squircle-net`: the wave dash and five other characters, which a Mac types under code
+  points that the converter's Japanese tables do not know, are now sent as the JIS
+  characters they are. Before, a message containing "〜" could not be sent in ISO-2022-JP.
 - The macOS app now lists the channels we are in and keeps a page for each channel and
   each private conversation; text is said on the page being read. The connection form has
   a field for a server password (needed for bouncers such as ZNC), which is hidden while

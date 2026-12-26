@@ -61,7 +61,9 @@ func japaneseIsReadAndSentInTheEncodingOfTheServer() async throws {
     model.disconnect()
     #expect(await waitUntil { server.isFinished })
 
-    // The same greeting, then JIS row 1 cell 33, then back to ASCII.
-    #expect(server.lines.contains("PRIVMSG #cafe :\u{1B}$B$3$s$K$A$O!A\u{1B}(B"))
+    // The same greeting, then JIS row 1 cell 33, then back to ASCII. No
+    // `:` before it: the core writes one only when the text needs it, and
+    // one word does not.
+    #expect(server.lines.contains("PRIVMSG #cafe \u{1B}$B$3$s$K$A$O!A\u{1B}(B"))
     #expect(model.buffer(named: "#cafe")?.lines.last?.text == "<alice> こんにちは\u{301C}")
 }

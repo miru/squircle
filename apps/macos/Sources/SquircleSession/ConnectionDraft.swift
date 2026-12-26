@@ -6,6 +6,7 @@ public struct ConnectionDraft: Equatable, Sendable {
     public var port = "6697"
     public var useTls = true
     public var nick = ""
+    public var serverPassword = ""
     /// A channel to join once connected. Optional.
     public var channel = ""
 

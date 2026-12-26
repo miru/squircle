@@ -474,7 +474,13 @@ where
 
     let mut commands_open = true;
     let disconnect = 'session: {
-        for message in session.start().into_iter().chain(held) {
+        for message in session.start() {
+            if let Err(error) = link.send(message).await {
+                break 'session Disconnect::Io(error);
+            }
+        }
+        for message in held {
+            note_channels(&mut pending, &message);
             if let Err(error) = link.send(message).await {
                 break 'session Disconnect::Io(error);
             }
@@ -530,7 +536,10 @@ where
 
                 command = commands.recv(), if commands_open => {
                     let message = match command {
-                        Some(Command::Send(message)) => message,
+                        Some(Command::Send(message)) => {
+                            note_channels(&mut pending, &message);
+                            message
+                        }
                         Some(Command::Quit { reason }) => Message::new("QUIT", reason),
                         None => {
                             // Nobody can command us any more: leave politely.
@@ -572,11 +581,45 @@ where
         .iter()
         .map(|channel| channel.name().to_owned())
         .collect();
+    pending.retain(|channel| session.channels().get(channel).is_none());
     channels.append(&mut pending);
     Ended {
         disconnect,
         registered_for: registered_at.map(|at: Instant| at.elapsed()),
         channels,
+    }
+}
+
+/// Keeps the list of channels we mean to be in up to date with a message
+/// that is about to be sent: a `JOIN` adds its channels, so that they are
+/// joined after a loss even if the server never got to answer, and a `PART`
+/// takes its channels off again.
+///
+/// Channel keys are not kept: a channel that needs one is not got back
+/// into by itself.
+fn note_channels(pending: &mut Vec<String>, message: &Message) {
+    let joining = message.command.eq_ignore_ascii_case("JOIN");
+    if !joining && !message.command.eq_ignore_ascii_case("PART") {
+        return;
+    }
+    let Some(names) = message.params.first() else {
+        return;
+    };
+    // `JOIN 0` leaves every channel and names none.
+    for name in names
+        .split(',')
+        .filter(|name| !name.is_empty() && *name != "0")
+    {
+        let known = pending
+            .iter()
+            .position(|channel| channel.eq_ignore_ascii_case(name));
+        match (joining, known) {
+            (true, None) => pending.push(name.to_owned()),
+            (false, Some(position)) => {
+                pending.remove(position);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -913,6 +956,37 @@ mod tests {
         let mut server = dial.server().await;
         server.register().await;
         server.expect("JOIN #rust").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joins_what_was_asked_for_just_before_the_loss() {
+        let (handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+
+        // Asked for, and the connection goes before the server answers.
+        handle
+            .send(Message::new("JOIN", ["#late,#Later", "key"]))
+            .unwrap();
+        handle.send(Message::new("JOIN", ["#LATE"])).unwrap();
+        server.expect("JOIN #late,#Later key").await;
+        server.expect("JOIN #LATE").await;
+        // Changing our mind counts too.
+        handle.send(Message::new("JOIN", ["#never"])).unwrap();
+        handle.send(Message::new("PART", ["#never"])).unwrap();
+        server.expect("JOIN #never").await;
+        server.expect("PART #never").await;
+        drop(server);
+        lost(&mut events).await;
+
+        let mut server = dial.server().await;
+        server.register().await;
+        server.expect("JOIN #late").await;
+        server.expect("JOIN #Later").await;
+        // Nothing twice, and nothing else: the next line is our answer.
+        server.say("PING :done").await;
+        server.expect("PONG done").await;
     }
 
     #[tokio::test(start_paused = true)]

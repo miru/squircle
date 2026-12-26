@@ -1,4 +1,5 @@
 import SquircleSession
+import SquircleSettings
 import SwiftUI
 
 /// Asks where to connect and under which nickname.
@@ -10,25 +11,31 @@ struct ConnectView: View {
     /// there when this form comes back after a connection ends.
     @Binding var draft: ConnectionDraft
 
+    @Environment(SettingsModel.self) private var settings
+
     var body: some View {
+        let strings = settings.strings
         Form {
             Section {
-                TextField("Server", text: $draft.host, prompt: Text("irc.example.net"))
-                TextField("Port", text: $draft.port)
-                Toggle("Use TLS", isOn: $draft.useTls)
+                TextField(strings(.server), text: $draft.host, prompt: Text("irc.example.net"))
+                TextField(strings(.port), text: $draft.port)
+                Toggle(strings(.useTLS), isOn: $draft.useTls)
                 SecureField(
-                    "Server password",
+                    strings(.serverPassword),
                     text: $draft.serverPassword,
-                    prompt: Text("optional; for ZNC, user:password")
+                    prompt: Text(strings(.serverPasswordPrompt))
                 )
             }
             Section {
-                TextField("Nickname", text: $draft.nick)
-                TextField("Channel", text: $draft.channel, prompt: Text("#channel (optional)"))
+                TextField(strings(.nickname), text: $draft.nick)
+                TextField(
+                    strings(.channel), text: $draft.channel,
+                    prompt: Text(strings(.channelPrompt))
+                )
             }
             if let notice {
                 Section {
-                    Text("Disconnected: \(notice)")
+                    Text(strings.disconnected(reason: notice))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -48,7 +55,7 @@ struct ConnectView: View {
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Spacer()
-                Button("Connect", action: connect)
+                Button(strings(.connect), action: connect)
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.settings() == nil)
             }

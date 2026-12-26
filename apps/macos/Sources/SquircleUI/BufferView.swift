@@ -1,4 +1,5 @@
 import SquircleSession
+import SquircleSettings
 import SwiftUI
 
 /// What has been said on one page, and a field to type into.
@@ -10,12 +11,18 @@ struct BufferView: View {
 
     @FocusState private var inputFocused: Bool
 
+    @Environment(SettingsModel.self) private var settings
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
+        let chosen = settings.settings
+        let colors = ThemeColors(theme: chosen.theme, scheme: scheme)
+        let font = chosen.chatSwiftUIFont
         VStack(spacing: 0) {
             if let topic = buffer.topic {
                 Text(topic)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colors.secondaryText)
                     .lineLimit(2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -25,9 +32,13 @@ struct BufferView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: chosen.lineSpacing) {
                         ForEach(buffer.lines) { line in
-                            LineView(line: line).id(line.id)
+                            LineView(
+                                line: line, font: font, spacing: chosen.lineSpacing,
+                                colors: colors
+                            )
+                            .id(line.id)
                         }
                     }
                     .padding(8)
@@ -41,11 +52,17 @@ struct BufferView: View {
             // A fresh scroll position for each page.
             .id(buffer.id)
             Divider()
-            TextField("Message", text: $input, prompt: Text(prompt))
+            TextField(settings.strings(.message), text: $input, prompt: Text(prompt))
                 .textFieldStyle(.roundedBorder)
+                .font(font)
                 .focused($inputFocused)
                 .onSubmit(send)
                 .padding(8)
+        }
+        .background {
+            // The theme's colour behind the whole page; the system theme
+            // keeps the window's own.
+            if let background = colors.background { background }
         }
         .onAppear { inputFocused = true }
         .onChange(of: buffer.id) { inputFocused = true }
@@ -53,8 +70,8 @@ struct BufferView: View {
 
     private var prompt: String {
         switch buffer.kind {
-        case .server: "/command, such as /join #channel"
-        case .channel, .query: "Message \(buffer.name), or /command"
+        case .server: settings.strings(.commandPrompt)
+        case .channel, .query: settings.strings.messagePrompt(for: buffer.name)
         }
     }
 
@@ -66,10 +83,15 @@ struct BufferView: View {
 
 private struct LineView: View {
     let line: ChatLine
+    let font: Font
+    /// Extra space between the rows of a line that wraps.
+    let spacing: Double
+    let colors: ThemeColors
 
     var body: some View {
         Text(line.text)
-            .font(.system(.body, design: .monospaced))
+            .font(font)
+            .lineSpacing(spacing)
             .foregroundStyle(color)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,9 +99,9 @@ private struct LineView: View {
 
     private var color: Color {
         switch line.kind {
-        case .message: .primary
-        case .event, .status: .secondary
-        case .error: .red
+        case .message: colors.text
+        case .event, .status: colors.secondaryText
+        case .error: colors.error
         }
     }
 }

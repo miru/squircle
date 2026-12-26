@@ -6,6 +6,12 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The macOS app has a settings window (Command-comma) for the whole app: the language of
+  the app's texts (same as macOS, English or Japanese), light or dark, a colour theme
+  (macOS colours, Paper, Ocean, Forest or Sakura), and the font, size and line spacing of
+  conversations. Changes apply at once and are saved in the user's defaults. The existing
+  screens are shown in the chosen language; messages written by the connection itself
+  (such as "Connecting to …") are still English only. Not yet built or run on a Mac.
 - The macOS app now lists the channels we are in and keeps a page for each channel and
   each private conversation; text is said on the page being read. The connection form has
   a field for a server password (needed for bouncers such as ZNC), which is hidden while

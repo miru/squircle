@@ -1,4 +1,5 @@
 import SquircleSession
+import SquircleSettings
 import SwiftUI
 
 /// A connection: its pages listed on the left, the chosen one on the right.
@@ -8,6 +9,8 @@ struct SessionView: View {
     /// What is being typed on each page. Kept apart so that words meant
     /// for one channel are not sent to another after switching pages.
     @State private var unsent: [BufferID: String] = [:]
+
+    @Environment(SettingsModel.self) private var settings
 
     var body: some View {
         NavigationSplitView {
@@ -24,7 +27,7 @@ struct SessionView: View {
         .navigationTitle(title)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Disconnect") { model.disconnect() }
+                Button(settings.strings(.disconnect)) { model.disconnect() }
             }
         }
     }
@@ -51,7 +54,7 @@ struct SessionView: View {
     private var title: String {
         switch model.phase {
         case .registered(let nick): "\(model.selected.name) (\(nick))"
-        case .connecting: "Connecting…"
+        case .connecting: settings.strings(.connecting)
         case .idle, .disconnected: "Squircle"
         }
     }

@@ -51,6 +51,21 @@ private func makeWorkspace(
         #expect(workspace.selection == nil)
     }
 
+    @Test func whatOthersSayIsHandedOnWithItsServer() async throws {
+        let (workspace, _) = try makeWorkspace([cafe, club])
+        var heard: [(UUID, IncomingMessage)] = []
+        workspace.onMessage = { heard.append(($0, $1)) }
+        workspace.connect(club.id)
+        let session = try #require(workspace.sessions[club.id])
+        session.onEvent(event: .registered(nick: "alicia"))
+        session.onEvent(event: received(from: "bob", "PRIVMSG", "#swift", "hello"))
+
+        #expect(await waitUntil { heard.count == 1 })
+        #expect(heard.first?.0 == club.id)
+        #expect(heard.first?.1.page == "#swift")
+        #expect(heard.first?.1.text == "hello")
+    }
+
     @Test func connectingUsesTheSavedServerAndItsPassword() async throws {
         let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "alice/cafe:sesame"])
         workspace.connect(cafe.id)

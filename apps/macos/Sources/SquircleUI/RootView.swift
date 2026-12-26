@@ -5,7 +5,7 @@ import SquircleWorkspace
 import SwiftUI
 
 /// The window's content: the saved servers and their pages on the left,
-/// the chosen page on the right.
+/// the chosen page on the right, and below it what is said elsewhere.
 public struct RootView: View {
     private let workspace: Workspace
 
@@ -86,10 +86,16 @@ public struct RootView: View {
     @ViewBuilder private var detail: some View {
         let strings = settings.strings
         if let place = workspace.selection, let session = workspace.sessions[place.server] {
-            BufferView(model: session, buffer: session.selected, input: input(at: place))
-                // A page of its own each time: its scroll position and the
-                // keyboard focus start afresh.
-                .id(place)
+            VStack(spacing: 0) {
+                BufferView(model: session, buffer: session.selected, input: input(at: place))
+                    // A page of its own each time: its scroll position and the
+                    // keyboard focus start afresh.
+                    .id(place)
+                    .frame(minHeight: 140)
+                // Asked first how tall it wants to be; the page takes the rest.
+                ActivityPane(workspace: workspace)
+                    .layoutPriority(1)
+            }
         } else if workspace.servers.profiles.isEmpty {
             ContentUnavailableView {
                 Label(strings(.noServers), systemImage: "server.rack")

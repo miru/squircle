@@ -659,6 +659,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "squircle-engine"
+version = "0.1.0"
+dependencies = [
+ "squircle-client",
+ "squircle-net",
+ "squircle-proto",
+ "tokio",
+]
+
+[[package]]
 name = "squircle-net"
 version = "0.1.0"
 dependencies = [

@@ -15,6 +15,7 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | `squircle-proto` | メッセージの解析と組み立て、名前の大文字小文字の対応。I/O なし、依存なし | 実装済み |
 | `squircle-net` | 行の切り出し、文字コード変換（ISO-2022-JP などを含む）、TCP/TLS 接続 | 実装済み |
 | `squircle-client` | 接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 一部実装済み（接続登録、機能の交渉、SASL 認証まで） |
+| `squircle-engine` | 接続と状態機械をつないで実行し、命令の受け口と出来事の通知を提供 | 実装済み |
 | `squircle-store` | 設定とログの保存 | 予定 |
 | `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界 | 予定 |
 
@@ -31,4 +32,11 @@ Rust 1.85 以降と、C コンパイラ（TLS の暗号ライブラリのビル�
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+```
+
+実際のサーバーで動作を確かめるには、付属の例を使います。受信した内容が表示され、
+標準入力に打った行がそのまま IRC コマンドとして送られます。
+
+```sh
+cargo run -p squircle-engine --example connect -- irc.libera.chat <ニックネーム> '#チャンネル'
 ```

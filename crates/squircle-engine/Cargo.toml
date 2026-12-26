@@ -1,0 +1,19 @@
+[package]
+name = "squircle-engine"
+description = "Runs a Squircle IRC session: connects the transport to the session logic and exposes commands and events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+squircle-client = { path = "../squircle-client" }
+squircle-net = { path = "../squircle-net" }
+squircle-proto = { path = "../squircle-proto" }
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.55.0", features = ["io-std", "io-util", "net", "test-util"] }
+
+[lints]
+workspace = true

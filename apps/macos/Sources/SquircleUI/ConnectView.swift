@@ -1,0 +1,52 @@
+import SquircleSession
+import SwiftUI
+
+/// Asks where to connect and under which nickname.
+struct ConnectView: View {
+    let model: ConnectionModel
+    /// Why the last connection ended, if there was one.
+    let notice: String?
+
+    @State private var draft = ConnectionDraft()
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Server", text: $draft.host, prompt: Text("irc.example.net"))
+                TextField("Port", text: $draft.port)
+                Toggle("Use TLS", isOn: $draft.useTls)
+            }
+            Section {
+                TextField("Nickname", text: $draft.nick)
+                TextField("Channel", text: $draft.channel, prompt: Text("#channel (optional)"))
+            }
+            if let notice {
+                Section {
+                    Text("Disconnected: \(notice)")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onChange(of: draft.useTls) { _, useTls in
+            // Follow the usual port unless another one was typed.
+            if useTls, draft.port == "6667" { draft.port = "6697" }
+            if !useTls, draft.port == "6697" { draft.port = "6667" }
+        }
+        .onSubmit(connect)
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Spacer()
+                Button("Connect", action: connect)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.settings() == nil)
+            }
+            .padding()
+        }
+    }
+
+    private func connect() {
+        guard let settings = draft.settings() else { return }
+        model.connect(settings: settings, joining: draft.channelToJoin)
+    }
+}

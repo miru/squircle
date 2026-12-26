@@ -13,7 +13,9 @@ A record of development. Newest entries first.
   dragged taller or shorter by its title bar, hidden, and cleared; it keeps the latest
   500 lines. What a bouncer plays back when we connect is left out: a message that the
   server dates more than two minutes before it arrives counts as history (this needs the
-  `server-time` capability, which the core asks for). Not yet seen on screen.
+  `server-time` capability, which the core asks for). Compiled without warnings and tested
+  on a Mac (127 of 129 tests pass; the other two cannot write their files in the checking
+  environment and are untouched by this change). Not yet seen on screen.
 - The app has an icon: a speech bubble in the shape of a squircle with a hash sign cut out,
   on teal. It is kept as an Icon Composer file in `apps/macos/Icon/AppIcon.icon`.
   `scripts/build-macos-app.sh` builds `target/Squircle.app` with the icon, an `Info.plist`

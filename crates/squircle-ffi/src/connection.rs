@@ -52,8 +52,11 @@ impl std::error::Error for ConnectionError {}
 
 /// One connection to an IRC server.
 ///
-/// A connection is used once: after [`ConnectionEvent::Disconnected`], open
-/// a new one to reconnect.
+/// When the settings ask for it, the connection looks after itself: it
+/// connects again after a loss, reporting [`ConnectionEvent::ConnectionLost`]
+/// and [`ConnectionEvent::Reconnecting`] on the way. Once it has reported
+/// [`ConnectionEvent::Disconnected`] it is finished: open a new one to
+/// connect again.
 ///
 /// The listener is kept alive until the connection has ended. If the
 /// listener in turn keeps this object alive, call [`IrcConnection::quit`]
@@ -73,13 +76,14 @@ impl IrcConnection {
         settings: ConnectionSettings,
         listener: Arc<dyn IrcConnectionListener>,
     ) -> Result<Arc<Self>, ConnectionError> {
+        let policy = settings.policy();
         let (options, config) = settings
             .into_parts()
             .map_err(|description| ConnectionError::InvalidSettings { description })?;
 
         let (handle, events) = {
             let _runtime = runtime().enter();
-            squircle_engine::spawn(options, config)
+            squircle_engine::spawn_with_policy(options, config, policy)
         };
         deliver(events, listener);
         Ok(Arc::new(Self { handle }))
@@ -89,7 +93,8 @@ impl IrcConnection {
     /// [`ConnectionEvent::Registered`] before sending ordinary commands.
     ///
     /// A message that turns out to be unsendable is reported later as
-    /// [`ConnectionEvent::SendFailed`].
+    /// [`ConnectionEvent::SendFailed`]. That includes a message queued
+    /// while the connection is waiting to connect again.
     pub fn send(&self, message: IrcMessage) -> Result<(), ConnectionError> {
         self.handle
             .send(message.into())
@@ -107,8 +112,8 @@ impl IrcConnection {
             .map_err(|_| ConnectionError::Disconnected)
     }
 
-    /// Leaves the server, with an optional parting message. Does nothing
-    /// when the connection has already ended.
+    /// Leaves the server, with an optional parting message, and stops any
+    /// reconnecting. Does nothing when the connection has already ended.
     pub fn quit(&self, reason: Option<String>) {
         let _ = self.handle.quit(reason);
     }
@@ -183,6 +188,7 @@ mod tests {
             account: None,
             send_encoding: None,
             receive_encoding: None,
+            reconnect: false,
         }
     }
 
@@ -265,6 +271,57 @@ mod tests {
             } => {
                 assert_eq!(reason, DisconnectReason::ConnectFailed);
                 assert!(!description.is_empty());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_connection_asked_to_reconnect_says_when_it_will_try_again() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut lines = BufReader::new(stream).lines().map(Result::unwrap);
+            assert_eq!(lines.next().unwrap(), "CAP LS 302");
+            assert_eq!(lines.next().unwrap(), "NICK alice");
+            assert_eq!(lines.next().unwrap(), "USER alice 0 * alice");
+            writer.write_all(b":srv 001 alice :Welcome\r\n").unwrap();
+            // Hang up, the way a restarting server does.
+        });
+
+        let (listener, events) = collector();
+        let persistent = ConnectionSettings {
+            reconnect: true,
+            ..settings(port)
+        };
+        let connection = IrcConnection::open(persistent, listener).unwrap();
+        server.join().unwrap();
+
+        loop {
+            match next(&events) {
+                ConnectionEvent::ConnectionLost {
+                    reason,
+                    retry_in_seconds,
+                    ..
+                } => {
+                    assert_eq!(reason, DisconnectReason::ClosedByServer);
+                    assert_eq!(retry_in_seconds, 5);
+                    break;
+                }
+                ConnectionEvent::Disconnected { description, .. } => {
+                    panic!("gave up: {description}")
+                }
+                _ => {}
+            }
+        }
+
+        // Leaving ends the wait, and there is no further attempt.
+        connection.quit(None);
+        match next(&events) {
+            ConnectionEvent::Disconnected { reason, .. } => {
+                assert_eq!(reason, DisconnectReason::Quit)
             }
             other => panic!("unexpected {other:?}"),
         }

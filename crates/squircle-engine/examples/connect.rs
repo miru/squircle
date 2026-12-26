@@ -56,6 +56,11 @@ async fn main() {
                 }
                 Some(EngineEvent::Rejected(rejected)) => println!("-- unusable line: {rejected:?}"),
                 Some(EngineEvent::SendFailed { failure, .. }) => println!("-- not sent: {failure}"),
+                // This example asks for no reconnection, so these two never come.
+                Some(EngineEvent::Lost { disconnect, retry_in }) => {
+                    println!("-- {disconnect}; trying again in {} s", retry_in.as_secs());
+                }
+                Some(EngineEvent::Reconnecting) => println!("-- connecting again"),
                 Some(EngineEvent::Disconnected(reason)) => {
                     println!("-- {reason}");
                     break;

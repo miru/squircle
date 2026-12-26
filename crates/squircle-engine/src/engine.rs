@@ -1,6 +1,7 @@
 //! The task that drives one connection.
 
 use std::fmt;
+use std::future::Future;
 use std::io;
 use std::time::Duration;
 
@@ -18,6 +19,72 @@ use tokio::time::Instant;
 /// before closing it ourselves.
 const QUIT_GRACE: Duration = Duration::from_secs(5);
 
+/// What the engine asks a silent server, to learn whether it is still there.
+const KEEP_ALIVE_TOKEN: &str = "squircle";
+
+/// How an engine looks after its connection.
+///
+/// The default checks that the connection is alive and does not connect
+/// again when it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Policy {
+    /// How a dead connection is noticed.
+    pub keep_alive: KeepAlive,
+    /// How to connect again after the connection is lost. `None` means the
+    /// engine ends with its first connection.
+    pub reconnect: Option<Reconnect>,
+}
+
+/// How a dead connection is noticed.
+///
+/// A connection can die without the system saying so: a laptop sleeps, a
+/// network changes, a router forgets the connection. Then nothing arrives
+/// and nothing fails. So after a silence the engine asks the server to
+/// answer, and treats a further silence as a lost connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepAlive {
+    /// How long the server may be silent before it is asked to answer.
+    pub idle: Duration,
+    /// How long the answer may take.
+    pub timeout: Duration,
+}
+
+impl Default for KeepAlive {
+    fn default() -> Self {
+        Self {
+            idle: Duration::from_secs(90),
+            timeout: Duration::from_secs(60),
+        }
+    }
+}
+
+/// How to connect again after the connection is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconnect {
+    /// The wait before the first new attempt. Each failure doubles it.
+    pub first_delay: Duration,
+    /// The longest the wait becomes.
+    pub longest_delay: Duration,
+    /// A session that stayed registered this long is taken to be working:
+    /// the wait after it starts over from `first_delay`.
+    pub steady_after: Duration,
+    /// How many times in a row the server may close the connection before
+    /// welcoming us, before the engine stops trying. A wrong password looks
+    /// like this, and repeating it forever helps nobody.
+    pub refusals: u32,
+}
+
+impl Default for Reconnect {
+    fn default() -> Self {
+        Self {
+            first_delay: Duration::from_secs(5),
+            longest_delay: Duration::from_secs(300),
+            steady_after: Duration::from_secs(60),
+            refusals: 3,
+        }
+    }
+}
+
 /// The stream of events from an engine.
 pub type Events = mpsc::UnboundedReceiver<EngineEvent>;
 
@@ -28,9 +95,12 @@ pub enum Command {
     ///
     /// Messages are sent as soon as they are taken from the queue, so wait
     /// for [`Event::Registered`] before sending anything but registration
-    /// commands.
+    /// commands. While a connection attempt is under way they are held and
+    /// sent once it succeeds. While the engine waits to try again there is
+    /// nowhere to send them: they come back as [`EngineEvent::SendFailed`].
     Send(Message),
     /// Leave: send `QUIT` with an optional reason and end the connection.
+    /// Without a connection the engine simply ends, and tries no more.
     Quit {
         /// The parting message other users see.
         reason: Option<String>,
@@ -40,7 +110,8 @@ pub enum Command {
 /// Something the engine reports.
 #[derive(Debug)]
 pub enum EngineEvent {
-    /// The connection is open and registration has begun.
+    /// The connection is open and registration has begun. An engine that
+    /// connects again reports this for every connection.
     Connected,
     /// A message arrived. Every well-formed message is reported, including
     /// those the session acted on.
@@ -58,7 +129,20 @@ pub enum EngineEvent {
         /// Why.
         failure: SendFailure,
     },
-    /// The connection is over. This is always the last event.
+    /// The connection ended, or could not be opened, and the engine will
+    /// try again. Only an engine with a [`Reconnect`] policy reports this.
+    /// Everything known about channels is out of date from here on.
+    Lost {
+        /// Why the connection ended.
+        disconnect: Disconnect,
+        /// How long the engine waits before it tries again.
+        retry_in: Duration,
+    },
+    /// The wait is over and a new connection is being opened. Followed by
+    /// [`EngineEvent::Connected`] or another [`EngineEvent::Lost`].
+    Reconnecting,
+    /// The engine is finished and will not connect again. This is always
+    /// the last event.
     Disconnected(Disconnect),
 }
 
@@ -71,6 +155,8 @@ pub enum SendFailure {
     Unmappable(UnmappableError),
     /// The message is longer than the protocol allows.
     TooLong,
+    /// There is no connection at the moment.
+    NotConnected,
 }
 
 impl fmt::Display for SendFailure {
@@ -79,6 +165,7 @@ impl fmt::Display for SendFailure {
             Self::Invalid(error) => write!(f, "invalid message: {error}"),
             Self::Unmappable(error) => error.fmt(f),
             Self::TooLong => f.write_str("message is longer than the protocol allows"),
+            Self::NotConnected => f.write_str("not connected"),
         }
     }
 }
@@ -95,6 +182,8 @@ pub enum Disconnect {
     ClosedByServer,
     /// The connection broke.
     Io(io::Error),
+    /// The server stopped answering.
+    TimedOut,
 }
 
 impl fmt::Display for Disconnect {
@@ -104,6 +193,7 @@ impl fmt::Display for Disconnect {
             Self::Quit => f.write_str("disconnected"),
             Self::ClosedByServer => f.write_str("the server closed the connection"),
             Self::Io(error) => write!(f, "the connection broke: {error}"),
+            Self::TimedOut => f.write_str("the server stopped answering"),
         }
     }
 }
@@ -146,46 +236,50 @@ impl Handle {
 }
 
 /// Connects to a server and runs a session on it, on the current Tokio
-/// runtime.
+/// runtime. The engine ends when the connection does.
 ///
 /// Returns at once. Progress, including a failure to connect, arrives as
 /// events.
 pub fn spawn(options: ConnectOptions, config: Config) -> (Handle, Events) {
+    spawn_with_policy(options, config, Policy::default())
+}
+
+/// Like [`spawn`], with a say in how the connection is looked after: with a
+/// [`Reconnect`] policy the engine connects again whenever the connection
+/// is lost, and goes back into the channels it was in.
+pub fn spawn_with_policy(
+    options: ConnectOptions,
+    config: Config,
+    policy: Policy,
+) -> (Handle, Events) {
     let (handle, commands, events_tx, events) = channels();
-    tokio::spawn(async move {
-        let disconnect = match squircle_net::connect(&options).await {
-            Ok(connection) => {
-                run(
-                    connection.receiver,
-                    connection.sender,
-                    config,
-                    commands,
-                    &events_tx,
-                )
-                .await
-            }
-            Err(error) => Disconnect::ConnectFailed(error),
-        };
-        let _ = events_tx.send(EngineEvent::Disconnected(disconnect));
-    });
+    let connect = move || {
+        let options = options.clone();
+        async move {
+            let connection = squircle_net::connect(&options).await?;
+            Ok((connection.receiver, connection.sender))
+        }
+    };
+    tokio::spawn(supervise(connect, config, policy, commands, events_tx));
     (handle, events)
 }
 
 /// Runs a session on a connection that is already open, on the current
 /// Tokio runtime. This is for connections made with a custom TLS
-/// configuration.
+/// configuration. The engine ends when the connection does.
 pub fn spawn_with_connection(connection: Connection, config: Config) -> (Handle, Events) {
-    let (handle, commands, events_tx, events) = channels();
+    let (handle, mut commands, events_tx, events) = channels();
     tokio::spawn(async move {
-        let disconnect = run(
+        let ended = run(
             connection.receiver,
             connection.sender,
             config,
-            commands,
+            &mut commands,
             &events_tx,
+            Start::default(),
         )
         .await;
-        let _ = events_tx.send(EngineEvent::Disconnected(disconnect));
+        let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
     });
     (handle, events)
 }
@@ -210,84 +304,280 @@ fn channels() -> (
     )
 }
 
-/// Drives one open connection until it ends, and says why it ended.
+/// Runs connections one after another for as long as the policy says.
+///
+/// `connect` opens a connection each time it is called, so that tests can
+/// supply connections that never touch the network.
+async fn supervise<C, F, R, W>(
+    mut connect: C,
+    config: Config,
+    policy: Policy,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    events: EventSender,
+) where
+    C: FnMut() -> F,
+    F: Future<Output = Result<(Receiver<R>, Sender<W>), ConnectError>>,
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut rejoin = Vec::new();
+    let mut next_delay = policy.reconnect.map(|reconnect| reconnect.first_delay);
+    let mut refusals = 0;
+
+    let last = 'engine: loop {
+        // Open a connection. What is asked to be sent meanwhile is held.
+        let mut held = Vec::new();
+        let opened = {
+            let attempt = connect();
+            tokio::pin!(attempt);
+            loop {
+                tokio::select! {
+                    result = &mut attempt => break result,
+                    command = commands.recv() => match command {
+                        Some(Command::Send(message)) => held.push(message),
+                        Some(Command::Quit { .. }) | None => break 'engine Disconnect::Quit,
+                    },
+                    () = events.closed() => break 'engine Disconnect::Quit,
+                }
+            }
+        };
+
+        let (disconnect, registered_for) = match opened {
+            Ok((receiver, sender)) => {
+                let start = Start {
+                    keep_alive: policy.keep_alive,
+                    rejoin: std::mem::take(&mut rejoin),
+                    held,
+                };
+                let ended = run(
+                    receiver,
+                    sender,
+                    config.clone(),
+                    &mut commands,
+                    &events,
+                    start,
+                )
+                .await;
+                rejoin = ended.channels;
+                (ended.disconnect, ended.registered_for)
+            }
+            Err(error) => {
+                for message in held {
+                    let _ = events.send(EngineEvent::SendFailed {
+                        message,
+                        failure: SendFailure::NotConnected,
+                    });
+                }
+                (Disconnect::ConnectFailed(error), None)
+            }
+        };
+
+        // Decide whether to try again.
+        let (Some(reconnect), Some(delay)) = (policy.reconnect, next_delay.as_mut()) else {
+            break disconnect;
+        };
+        if matches!(disconnect, Disconnect::Quit) || events.is_closed() {
+            break disconnect;
+        }
+        match registered_for {
+            Some(registered_for) => {
+                refusals = 0;
+                if registered_for >= reconnect.steady_after {
+                    *delay = reconnect.first_delay;
+                }
+            }
+            None if matches!(disconnect, Disconnect::ClosedByServer) => {
+                refusals += 1;
+                if refusals >= reconnect.refusals {
+                    break disconnect;
+                }
+            }
+            None => {}
+        }
+        let retry_in = *delay;
+        *delay = delay.saturating_mul(2).min(reconnect.longest_delay);
+        let _ = events.send(EngineEvent::Lost {
+            disconnect,
+            retry_in,
+        });
+
+        // Wait. There is nowhere to send anything, and leaving is easy.
+        let retry_at = Instant::now() + retry_in;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(retry_at) => break,
+                command = commands.recv() => match command {
+                    Some(Command::Send(message)) => {
+                        let _ = events.send(EngineEvent::SendFailed {
+                            message,
+                            failure: SendFailure::NotConnected,
+                        });
+                    }
+                    Some(Command::Quit { .. }) | None => break 'engine Disconnect::Quit,
+                },
+                () = events.closed() => break 'engine Disconnect::Quit,
+            }
+        }
+        let _ = events.send(EngineEvent::Reconnecting);
+    };
+    let _ = events.send(EngineEvent::Disconnected(last));
+}
+
+/// What a connection starts with.
+#[derive(Default)]
+struct Start {
+    keep_alive: KeepAlive,
+    /// Channels to go back into once the server has welcomed us.
+    rejoin: Vec<String>,
+    /// Messages that were asked to be sent while the connection was opened.
+    held: Vec<Message>,
+}
+
+/// How a connection ended.
+struct Ended {
+    disconnect: Disconnect,
+    /// How long the session had been registered, if it ever was.
+    registered_for: Option<Duration>,
+    /// The channels we were in, and those we had not yet got back into.
+    channels: Vec<String>,
+}
+
+/// Drives one open connection until it ends, and says how it ended.
 async fn run<R, W>(
     mut receiver: Receiver<R>,
     mut sender: Sender<W>,
     config: Config,
-    mut commands: mpsc::UnboundedReceiver<Command>,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
     events: &EventSender,
-) -> Disconnect
+    start: Start,
+) -> Ended
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     let _ = events.send(EngineEvent::Connected);
+    let Start {
+        keep_alive,
+        rejoin: mut pending,
+        held,
+    } = start;
     let mut session = Session::new(config);
     let mut link = Link {
         sender: &mut sender,
         events,
         quit_deadline: None,
     };
-
-    for message in session.start() {
-        if let Err(error) = link.send(message).await {
-            return Disconnect::Io(error);
-        }
-    }
+    let mut registered_at = None;
+    // When the server was last heard from, and when it was asked to answer.
+    let mut heard_at = Instant::now();
+    let mut asked_at = None;
 
     let mut commands_open = true;
-    let reason = 'session: loop {
-        tokio::select! {
-            received = receiver.recv() => match received {
-                Ok(Some(Received::Message(message))) => {
-                    let actions = session.handle(&message);
-                    let _ = events.send(EngineEvent::Received(message));
-                    for event in actions.events {
-                        let _ = events.send(EngineEvent::Session(event));
-                    }
-                    for reply in actions.send {
-                        if let Err(error) = link.send(reply).await {
-                            break 'session Disconnect::Io(error);
-                        }
-                    }
-                }
-                Ok(Some(Received::Rejected(rejected))) => {
-                    let _ = events.send(EngineEvent::Rejected(rejected));
-                }
-                Ok(None) if link.quit_deadline.is_some() => break 'session Disconnect::Quit,
-                Ok(None) => break 'session Disconnect::ClosedByServer,
-                Err(error) => break 'session Disconnect::Io(error),
-            },
+    let disconnect = 'session: {
+        for message in session.start().into_iter().chain(held) {
+            if let Err(error) = link.send(message).await {
+                break 'session Disconnect::Io(error);
+            }
+        }
 
-            command = commands.recv(), if commands_open => {
-                let message = match command {
-                    Some(Command::Send(message)) => message,
-                    Some(Command::Quit { reason }) => Message::new("QUIT", reason),
-                    None => {
-                        // Nobody can command us any more: leave politely.
-                        commands_open = false;
-                        Message::new("QUIT", [""; 0])
+        loop {
+            let silence_ends = match asked_at {
+                Some(asked_at) => asked_at + keep_alive.timeout,
+                None => heard_at + keep_alive.idle,
+            };
+            tokio::select! {
+                received = receiver.recv() => {
+                    heard_at = Instant::now();
+                    asked_at = None;
+                    match received {
+                        Ok(Some(Received::Message(message))) => {
+                            let actions = session.handle(&message);
+                            let _ = events.send(EngineEvent::Received(message));
+                            let mut replies = actions.send;
+                            for event in actions.events {
+                                match &event {
+                                    Event::Registered { .. } => {
+                                        registered_at = Some(Instant::now());
+                                        replies.extend(
+                                            pending
+                                                .iter()
+                                                .map(|channel| Message::new("JOIN", [channel])),
+                                        );
+                                    }
+                                    Event::Joined { .. } => {
+                                        pending.retain(|channel| {
+                                            session.channels().get(channel).is_none()
+                                        });
+                                    }
+                                    _ => {}
+                                }
+                                let _ = events.send(EngineEvent::Session(event));
+                            }
+                            for reply in replies {
+                                if let Err(error) = link.send(reply).await {
+                                    break 'session Disconnect::Io(error);
+                                }
+                            }
+                        }
+                        Ok(Some(Received::Rejected(rejected))) => {
+                            let _ = events.send(EngineEvent::Rejected(rejected));
+                        }
+                        Ok(None) if link.quit_deadline.is_some() => break 'session Disconnect::Quit,
+                        Ok(None) => break 'session Disconnect::ClosedByServer,
+                        Err(error) => break 'session Disconnect::Io(error),
                     }
-                };
-                if let Err(error) = link.send(message).await {
-                    break 'session Disconnect::Io(error);
+                }
+
+                command = commands.recv(), if commands_open => {
+                    let message = match command {
+                        Some(Command::Send(message)) => message,
+                        Some(Command::Quit { reason }) => Message::new("QUIT", reason),
+                        None => {
+                            // Nobody can command us any more: leave politely.
+                            commands_open = false;
+                            Message::new("QUIT", [""; 0])
+                        }
+                    };
+                    if let Err(error) = link.send(message).await {
+                        break 'session Disconnect::Io(error);
+                    }
+                }
+
+                () = wait_until(link.quit_deadline) => break 'session Disconnect::Quit,
+
+                () = tokio::time::sleep_until(silence_ends), if link.quit_deadline.is_none() => {
+                    if asked_at.is_some() {
+                        break 'session Disconnect::TimedOut;
+                    }
+                    asked_at = Some(Instant::now());
+                    let question = Message::new("PING", [KEEP_ALIVE_TOKEN]);
+                    if let Err(error) = link.send(question).await {
+                        break 'session Disconnect::Io(error);
+                    }
                 }
             }
 
-            () = wait_until(link.quit_deadline) => break 'session Disconnect::Quit,
-        }
-
-        // With nobody listening there is no reason to stay connected.
-        if events.is_closed() && link.quit_deadline.is_none() {
-            if let Err(error) = link.send(Message::new("QUIT", [""; 0])).await {
-                break 'session Disconnect::Io(error);
+            // With nobody listening there is no reason to stay connected.
+            if events.is_closed() && link.quit_deadline.is_none() {
+                if let Err(error) = link.send(Message::new("QUIT", [""; 0])).await {
+                    break 'session Disconnect::Io(error);
+                }
             }
         }
     };
 
     let _ = sender.shutdown().await;
-    reason
+    let mut channels: Vec<String> = session
+        .channels()
+        .iter()
+        .map(|channel| channel.name().to_owned())
+        .collect();
+    channels.append(&mut pending);
+    Ended {
+        disconnect,
+        registered_for: registered_at.map(|at: Instant| at.elapsed()),
+        channels,
+    }
 }
 
 /// The sending side as the loop sees it.
@@ -333,6 +623,8 @@ async fn wait_until(deadline: Option<Instant>) {
 mod tests {
     use super::*;
     use squircle_net::TextEncoding;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
     use tokio::net::TcpListener;
 
@@ -356,6 +648,15 @@ mod tests {
                 .unwrap();
         }
 
+        /// Reads the opening lines, turns the client away and hangs up.
+        async fn refuse(mut self) {
+            self.expect("CAP LS 302").await;
+            self.expect("NICK alice").await;
+            self.expect("USER alice 0 * alice").await;
+            self.say(":srv 464 alice :Password incorrect").await;
+            self.say("ERROR :Closing Link: alice (Bad Password)").await;
+        }
+
         /// Reads the opening lines and welcomes the client.
         async fn register(&mut self) {
             self.expect("CAP LS 302").await;
@@ -372,13 +673,20 @@ mod tests {
         let (server_read, server_write) = tokio::io::split(server_side);
         let encoding = TextEncoding::utf8();
 
-        let (handle, commands, events_tx, events) = channels();
+        let (handle, mut commands, events_tx, events) = channels();
         tokio::spawn(async move {
             let receiver = Receiver::new(client_read, encoding);
             let sender = Sender::new(client_write, encoding);
-            let disconnect =
-                run(receiver, sender, Config::new("alice"), commands, &events_tx).await;
-            let _ = events_tx.send(EngineEvent::Disconnected(disconnect));
+            let ended = run(
+                receiver,
+                sender,
+                Config::new("alice"),
+                &mut commands,
+                &events_tx,
+                Start::default(),
+            )
+            .await;
+            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
         });
 
         let server = FakeServer {
@@ -393,6 +701,351 @@ mod tests {
             .await
             .expect("timed out waiting for an event")
             .expect("event stream ended early")
+    }
+
+    /// Waits for an event far longer than any delay the engine uses. For
+    /// tests that run with the clock paused, where waiting costs nothing.
+    async fn eventually(events: &mut Events) -> EngineEvent {
+        tokio::time::timeout(Duration::from_secs(3600), events.recv())
+            .await
+            .expect("timed out waiting for an event")
+            .expect("event stream ended early")
+    }
+
+    /// Where a persistent engine "connects" in tests: every attempt either
+    /// fails or hands the test the server's end of a fresh connection.
+    struct Dial {
+        servers: mpsc::UnboundedReceiver<FakeServer>,
+        /// How many of the next attempts fail.
+        failing: Arc<AtomicUsize>,
+        attempts: Arc<AtomicUsize>,
+    }
+
+    impl Dial {
+        async fn server(&mut self) -> FakeServer {
+            tokio::time::timeout(Duration::from_secs(3600), self.servers.recv())
+                .await
+                .expect("timed out waiting for a connection")
+                .expect("the engine has stopped")
+        }
+    }
+
+    /// Starts an engine that connects again by itself.
+    fn start_persistent(reconnect: Reconnect) -> (Handle, Events, Dial) {
+        let (handle, commands, events_tx, events) = channels();
+        let (servers_tx, servers) = mpsc::unbounded_channel();
+        let failing = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let connect = {
+            let failing = Arc::clone(&failing);
+            let attempts = Arc::clone(&attempts);
+            move || {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                // Only this closure takes from the count, so there is no race.
+                let left = failing.load(Ordering::SeqCst);
+                let fail = left > 0;
+                if fail {
+                    failing.store(left - 1, Ordering::SeqCst);
+                }
+                let servers_tx = servers_tx.clone();
+                async move {
+                    if fail {
+                        return Err(ConnectError::Timeout);
+                    }
+                    let (client_side, server_side) = tokio::io::duplex(4096);
+                    let (client_read, client_write) = tokio::io::split(client_side);
+                    let (server_read, server_write) = tokio::io::split(server_side);
+                    let encoding = TextEncoding::utf8();
+                    let _ = servers_tx.send(FakeServer {
+                        reader: BufReader::new(server_read),
+                        writer: server_write,
+                    });
+                    Ok((
+                        Receiver::new(client_read, encoding),
+                        Sender::new(client_write, encoding),
+                    ))
+                }
+            }
+        };
+        let policy = Policy {
+            keep_alive: KeepAlive::default(),
+            reconnect: Some(reconnect),
+        };
+        tokio::spawn(supervise(
+            connect,
+            Config::new("alice"),
+            policy,
+            commands,
+            events_tx,
+        ));
+        (
+            handle,
+            events,
+            Dial {
+                servers,
+                failing,
+                attempts,
+            },
+        )
+    }
+
+    /// Reads events until the connection is reported lost, and says when
+    /// the next attempt is due.
+    async fn lost(events: &mut Events) -> (Disconnect, Duration) {
+        loop {
+            match eventually(events).await {
+                EngineEvent::Lost {
+                    disconnect,
+                    retry_in,
+                } => return (disconnect, retry_in),
+                EngineEvent::Disconnected(disconnect) => panic!("ended for good: {disconnect}"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads events until the session is registered.
+    async fn welcomed(events: &mut Events) {
+        loop {
+            match eventually(events).await {
+                EngineEvent::Session(Event::Registered { .. }) => return,
+                EngineEvent::Disconnected(disconnect) => panic!("ended for good: {disconnect}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asks_a_silent_server_whether_it_is_still_there() {
+        let (_handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        let quiet_since = Instant::now();
+        server.expect("PING squircle").await;
+        assert_eq!(quiet_since.elapsed(), KeepAlive::default().idle);
+
+        // Any answer will do, and the next question waits for a new silence.
+        server.say(":srv PONG srv :squircle").await;
+        let answered = Instant::now();
+        server.expect("PING squircle").await;
+        assert!(answered.elapsed() >= KeepAlive::default().idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_a_connection_that_does_not_answer() {
+        let (_handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        let quiet_since = Instant::now();
+        server.expect("PING squircle").await;
+        match eventually(&mut events).await {
+            EngineEvent::Disconnected(Disconnect::TimedOut) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        let keep_alive = KeepAlive::default();
+        assert_eq!(quiet_since.elapsed(), keep_alive.idle + keep_alive.timeout);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_talkative_server_is_not_asked() {
+        let (_handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            server.say("PING :are-you-there").await;
+            server.expect("PONG are-you-there").await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connects_again_after_the_connection_is_lost() {
+        let (_handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+
+        drop(server);
+        let (disconnect, retry_in) = lost(&mut events).await;
+        assert!(matches!(disconnect, Disconnect::ClosedByServer));
+        assert_eq!(retry_in, Reconnect::default().first_delay);
+
+        let lost_at = Instant::now();
+        assert!(matches!(
+            eventually(&mut events).await,
+            EngineEvent::Reconnecting
+        ));
+        assert_eq!(lost_at.elapsed(), retry_in);
+        let mut server = dial.server().await;
+        assert!(matches!(
+            eventually(&mut events).await,
+            EngineEvent::Connected
+        ));
+        server.register().await;
+        welcomed(&mut events).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn goes_back_into_the_channels_it_was_in() {
+        let (_handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+        server.say(":alice!a@host JOIN #rust").await;
+        server.say(":alice!a@host JOIN #swift").await;
+        server.say(":alice!a@host PART #swift").await;
+        server.say("PING :done").await;
+        server.expect("PONG done").await;
+
+        drop(server);
+        lost(&mut events).await;
+        let mut server = dial.server().await;
+        server.register().await;
+        // Only where we still were, and only once we are welcome.
+        server.expect("JOIN #rust").await;
+
+        // A channel we could not get back into is tried again next time.
+        drop(server);
+        lost(&mut events).await;
+        let mut server = dial.server().await;
+        server.register().await;
+        server.expect("JOIN #rust").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_longer_after_each_failure_and_starts_over_once_steady() {
+        let policy = Reconnect::default();
+        let (_handle, mut events, mut dial) = start_persistent(policy);
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+
+        dial.failing.store(3, Ordering::SeqCst);
+        drop(server);
+        let mut delays = Vec::new();
+        for _ in 0..4 {
+            let (_, retry_in) = lost(&mut events).await;
+            delays.push(retry_in.as_secs());
+        }
+        assert_eq!(delays, [5, 10, 20, 40]);
+
+        // A connection that lasts makes the next wait short again.
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+        tokio::time::sleep(policy.steady_after).await;
+        drop(server);
+        let (_, retry_in) = lost(&mut events).await;
+        assert_eq!(retry_in, policy.first_delay);
+
+        // And the wait never grows past its limit.
+        dial.failing.store(20, Ordering::SeqCst);
+        let mut longest = Duration::ZERO;
+        for _ in 0..20 {
+            let (_, retry_in) = lost(&mut events).await;
+            longest = longest.max(retry_in);
+        }
+        assert_eq!(longest, policy.longest_delay);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_first_attempt_is_tried_again() {
+        let (handle, commands, events_tx, mut events) = channels();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let connect = {
+            let attempts = Arc::clone(&attempts);
+            move || {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err::<(Receiver<DuplexStream>, Sender<DuplexStream>), _>(ConnectError::Timeout)
+                }
+            }
+        };
+        let policy = Policy {
+            keep_alive: KeepAlive::default(),
+            reconnect: Some(Reconnect::default()),
+        };
+        tokio::spawn(supervise(
+            connect,
+            Config::new("alice"),
+            policy,
+            commands,
+            events_tx,
+        ));
+
+        let (disconnect, _) = lost(&mut events).await;
+        assert!(matches!(
+            disconnect,
+            Disconnect::ConnectFailed(ConnectError::Timeout)
+        ));
+        lost(&mut events).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+        // Told to leave while waiting, it ends at once and tries no more.
+        handle.quit(None).unwrap();
+        loop {
+            match eventually(&mut events).await {
+                EngineEvent::Disconnected(Disconnect::Quit) => break,
+                EngineEvent::Disconnected(other) => panic!("unexpected {other}"),
+                _ => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_sent_without_a_connection_is_reported() {
+        let (handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+        drop(server);
+        lost(&mut events).await;
+
+        let unsent = Message::new("PRIVMSG", ["#a", "anyone?"]);
+        handle.send(unsent.clone()).unwrap();
+        match eventually(&mut events).await {
+            EngineEvent::SendFailed { message, failure } => {
+                assert_eq!(message, unsent);
+                assert_eq!(failure, SendFailure::NotConnected);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stops_when_the_server_keeps_turning_us_away() {
+        let policy = Reconnect::default();
+        let (_handle, mut events, mut dial) = start_persistent(policy);
+        // A server that lets us in and closes before any welcome: a wrong
+        // password looks like this, and repeating it forever helps nobody.
+        for _ in 1..policy.refusals {
+            dial.server().await.refuse().await;
+            lost(&mut events).await;
+        }
+        dial.server().await.refuse().await;
+        loop {
+            match eventually(&mut events).await {
+                EngineEvent::Disconnected(Disconnect::ClosedByServer) => break,
+                EngineEvent::Lost { .. } => panic!("tried again"),
+                EngineEvent::Disconnected(other) => panic!("unexpected {other}"),
+                _ => {}
+            }
+        }
+        assert_eq!(dial.attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreachable_server_is_tried_for_as_long_as_it_takes() {
+        let (_handle, mut events, dial) = start_persistent(Reconnect::default());
+        dial.failing.store(usize::MAX, Ordering::SeqCst);
+        for _ in 0..50 {
+            lost(&mut events).await;
+        }
     }
 
     /// Skips the events of a normal registration.

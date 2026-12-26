@@ -17,7 +17,7 @@ macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
 | `squircle-client` | 接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 一部実装済み（接続登録、機能の交渉、SASL 認証まで） |
 | `squircle-engine` | 接続と状態機械をつないで実行し、命令の受け口と出来事の通知を提供 | 実装済み |
 | `squircle-store` | 設定とログの保存 | 予定 |
-| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界 | 予定 |
+| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Rust 側。Swift からの利用は未確認） |
 
 ```
 crates/   Rust のコア（上の表のクレート）
@@ -32,6 +32,16 @@ Rust 1.85 以降と、C コンパイラ（TLS の暗号ライブラリのビル�
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+```
+
+Swift のバインディング（`SquircleCore` モジュール）は次の手順で生成します。
+macOS ではライブラリの拡張子が `.dylib` になります。
+
+```sh
+cargo build -p squircle-ffi
+cargo run -p squircle-ffi --features bindgen --bin uniffi-bindgen -- \
+    generate --language swift --out-dir target/bindings/swift \
+    target/debug/libsquircle_ffi.dylib
 ```
 
 実際のサーバーで動作を確かめるには、付属の例を使います。受信した内容が表示され、

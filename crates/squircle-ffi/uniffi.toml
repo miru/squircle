@@ -1,0 +1,4 @@
+# Names of the generated Swift module and of the C module beneath it.
+[bindings.swift]
+module_name = "SquircleCore"
+ffi_module_name = "SquircleCoreFFI"

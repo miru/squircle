@@ -1,0 +1,400 @@
+//! Plain data that crosses the language boundary, and its conversions.
+
+use squircle_client::{AuthFailure, Config, Event, SaslPlain};
+use squircle_engine::{Disconnect, EngineEvent};
+use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
+use squircle_proto::{Message, Source, Tag};
+
+/// Where to connect and who to be.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConnectionSettings {
+    /// Host name or IP address of the server.
+    pub host: String,
+    /// TCP port. The usual ports are 6697 with TLS and 6667 without.
+    pub port: u16,
+    /// Whether to encrypt the connection with TLS.
+    pub use_tls: bool,
+    /// The nickname to ask for first.
+    pub nick: String,
+    /// Nicknames to try, in order, when the first is taken.
+    pub alt_nicks: Vec<String>,
+    /// The user name (ident).
+    pub username: String,
+    /// The free-form "real name" shown to other users.
+    pub realname: String,
+    /// The server password, when the server needs one.
+    pub server_password: Option<String>,
+    /// Account credentials. When set, logging in is mandatory: the
+    /// connection ends if the server cannot or will not log us in.
+    pub account: Option<Account>,
+    /// The name of a legacy text encoding, such as `ISO-2022-JP`, for
+    /// networks that do not use UTF-8. Leave empty for UTF-8.
+    pub legacy_encoding: Option<String>,
+}
+
+/// An account name and its password.
+#[derive(Clone, uniffi::Record)]
+pub struct Account {
+    /// The account to log in to.
+    pub name: String,
+    /// The account's password.
+    pub password: String,
+}
+
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("name", &self.name)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+impl ConnectionSettings {
+    /// Splits the settings into what the transport and the session need.
+    /// Returns a description of the problem when a setting is unusable.
+    pub(crate) fn into_parts(self) -> Result<(ConnectOptions, Config), String> {
+        if self.host.trim().is_empty() {
+            return Err("the host is empty".to_owned());
+        }
+        if self.nick.trim().is_empty() {
+            return Err("the nickname is empty".to_owned());
+        }
+        let encoding = match self.legacy_encoding.as_deref().map(str::trim) {
+            None | Some("") => TextEncoding::utf8(),
+            Some(label) => TextEncoding::legacy(label)
+                .ok_or_else(|| format!("unknown or unsupported text encoding: {label}"))?,
+        };
+
+        let mut options = ConnectOptions::tls(self.host.trim());
+        options.port = self.port;
+        options.encoding = encoding;
+        if !self.use_tls {
+            options.security = Security::Plaintext;
+        }
+
+        let mut config = Config::new(self.nick.trim());
+        config.alt_nicks = self.alt_nicks;
+        if !self.username.trim().is_empty() {
+            config.username = self.username;
+        }
+        if !self.realname.trim().is_empty() {
+            config.realname = self.realname;
+        }
+        config.server_password = self.server_password.filter(|password| !password.is_empty());
+        config.sasl = self.account.map(|account| SaslPlain {
+            account: account.name,
+            password: account.password,
+        });
+        Ok((options, config))
+    }
+}
+
+/// One IRC message.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IrcMessage {
+    /// IRCv3 message tags.
+    pub tags: Vec<IrcTag>,
+    /// Who sent the message. Absent on messages we send.
+    pub source: Option<IrcSource>,
+    /// The command in upper case (`PRIVMSG`), or a three digit numeric.
+    pub command: String,
+    /// The parameters.
+    pub params: Vec<String>,
+}
+
+/// One message tag.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IrcTag {
+    /// The tag key.
+    pub key: String,
+    /// The value, empty when the tag has none.
+    pub value: String,
+}
+
+/// The sender of a message: a server, or a user as `name!user@host`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct IrcSource {
+    /// The nickname, or the server name.
+    pub name: String,
+    /// The user (ident) part, when present.
+    pub user: Option<String>,
+    /// The host part, when present.
+    pub host: Option<String>,
+}
+
+impl From<Message> for IrcMessage {
+    fn from(message: Message) -> Self {
+        Self {
+            tags: message
+                .tags
+                .into_iter()
+                .map(|tag| IrcTag {
+                    key: tag.key,
+                    value: tag.value,
+                })
+                .collect(),
+            source: message.source.map(|source| IrcSource {
+                name: source.name,
+                user: source.user,
+                host: source.host,
+            }),
+            command: message.command,
+            params: message.params,
+        }
+    }
+}
+
+impl From<IrcMessage> for Message {
+    fn from(message: IrcMessage) -> Self {
+        let mut converted = Message::new(&message.command, message.params);
+        converted.tags = message
+            .tags
+            .into_iter()
+            .map(|tag| Tag::new(tag.key, tag.value))
+            .collect();
+        converted.source = message.source.map(|source| Source {
+            name: source.name,
+            user: source.user,
+            host: source.host,
+        });
+        converted
+    }
+}
+
+/// Something that happened on a connection.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionEvent {
+    /// The connection is open and registration has begun.
+    Connected,
+    /// A message arrived. Every well-formed message is reported.
+    Received {
+        /// The message.
+        message: IrcMessage,
+    },
+    /// The server accepted us.
+    Registered {
+        /// Our nickname on this server, which can differ from the one
+        /// asked for.
+        nick: String,
+    },
+    /// We are logged in to an account.
+    LoggedIn {
+        /// The account name as the server reports it.
+        account: String,
+    },
+    /// Logging in did not work. The connection is being closed.
+    AuthenticationFailed {
+        /// Why.
+        reason: AuthFailureReason,
+    },
+    /// The server refused a nickname during registration.
+    NickRejected {
+        /// The nickname that was refused.
+        rejected: String,
+        /// The nickname now being tried. When absent, nothing is left to
+        /// try and the connection is being closed.
+        trying: Option<String>,
+    },
+    /// The server reported a fatal error.
+    ServerError {
+        /// The server's explanation.
+        text: String,
+    },
+    /// A line arrived that could not be used. The connection carries on.
+    UnusableLine {
+        /// What was wrong, for diagnostics.
+        description: String,
+    },
+    /// A message could not be sent. The connection carries on.
+    SendFailed {
+        /// The message that was not sent.
+        message: IrcMessage,
+        /// Why, in English, for diagnostics.
+        description: String,
+    },
+    /// The connection is over. This is always the last event.
+    Disconnected {
+        /// Why.
+        reason: DisconnectReason,
+        /// Details in English, for diagnostics.
+        description: String,
+    },
+}
+
+/// Why logging in failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AuthFailureReason {
+    /// The server does not offer a login method we support.
+    NotOffered,
+    /// The server offered logging in but would not enable it.
+    Refused,
+    /// The server rejected the account name or password.
+    Rejected,
+}
+
+/// Why a connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DisconnectReason {
+    /// The connection could not be opened.
+    ConnectFailed,
+    /// We left.
+    Quit,
+    /// The server closed the connection.
+    ClosedByServer,
+    /// The connection broke.
+    ConnectionLost,
+}
+
+impl From<EngineEvent> for ConnectionEvent {
+    fn from(event: EngineEvent) -> Self {
+        match event {
+            EngineEvent::Connected => Self::Connected,
+            EngineEvent::Received(message) => Self::Received {
+                message: message.into(),
+            },
+            EngineEvent::Session(event) => event.into(),
+            EngineEvent::Rejected(Rejected::TooLong) => Self::UnusableLine {
+                description: "the line was too long".to_owned(),
+            },
+            EngineEvent::Rejected(Rejected::Malformed { line, error }) => Self::UnusableLine {
+                description: format!("{error}: {line}"),
+            },
+            EngineEvent::SendFailed { message, failure } => Self::SendFailed {
+                message: message.into(),
+                description: failure.to_string(),
+            },
+            EngineEvent::Disconnected(disconnect) => Self::Disconnected {
+                description: disconnect.to_string(),
+                reason: match disconnect {
+                    Disconnect::ConnectFailed(_) => DisconnectReason::ConnectFailed,
+                    Disconnect::Quit => DisconnectReason::Quit,
+                    Disconnect::ClosedByServer => DisconnectReason::ClosedByServer,
+                    Disconnect::Io(_) => DisconnectReason::ConnectionLost,
+                },
+            },
+        }
+    }
+}
+
+impl From<Event> for ConnectionEvent {
+    fn from(event: Event) -> Self {
+        match event {
+            Event::Registered { nick } => Self::Registered { nick },
+            Event::LoggedIn { account } => Self::LoggedIn { account },
+            Event::AuthenticationFailed(failure) => Self::AuthenticationFailed {
+                reason: match failure {
+                    AuthFailure::NotOffered => AuthFailureReason::NotOffered,
+                    AuthFailure::Refused => AuthFailureReason::Refused,
+                    AuthFailure::Rejected => AuthFailureReason::Rejected,
+                },
+            },
+            Event::NickRejected { rejected, trying } => Self::NickRejected { rejected, trying },
+            Event::ServerError(text) => Self::ServerError { text },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> ConnectionSettings {
+        ConnectionSettings {
+            host: "irc.example.net".into(),
+            port: 6697,
+            use_tls: true,
+            nick: "alice".into(),
+            alt_nicks: vec![],
+            username: String::new(),
+            realname: String::new(),
+            server_password: None,
+            account: None,
+            legacy_encoding: None,
+        }
+    }
+
+    #[test]
+    fn fills_in_defaults() {
+        let (options, config) = settings().into_parts().unwrap();
+        assert_eq!(options.host, "irc.example.net");
+        assert_eq!(options.port, 6697);
+        assert_eq!(options.security, Security::Tls);
+        assert_eq!(options.encoding, TextEncoding::utf8());
+        assert_eq!(config.nick, "alice");
+        assert_eq!(config.username, "alice");
+        assert_eq!(config.realname, "alice");
+        assert_eq!(config.sasl, None);
+    }
+
+    #[test]
+    fn carries_every_setting_across() {
+        let (options, config) = ConnectionSettings {
+            port: 6667,
+            use_tls: false,
+            alt_nicks: vec!["alice2".into()],
+            username: "al".into(),
+            realname: "Alice Liddell".into(),
+            server_password: Some("secret".into()),
+            account: Some(Account {
+                name: "alice".into(),
+                password: "sesame".into(),
+            }),
+            legacy_encoding: Some("iso-2022-jp".into()),
+            ..settings()
+        }
+        .into_parts()
+        .unwrap();
+
+        assert_eq!(options.security, Security::Plaintext);
+        assert_eq!(options.port, 6667);
+        assert_eq!(options.encoding.outgoing_name(), "ISO-2022-JP");
+        assert_eq!(config.alt_nicks, ["alice2"]);
+        assert_eq!(config.username, "al");
+        assert_eq!(config.realname, "Alice Liddell");
+        assert_eq!(config.server_password.as_deref(), Some("secret"));
+        assert_eq!(config.sasl.unwrap().account, "alice");
+    }
+
+    #[test]
+    fn rejects_unusable_settings() {
+        let no_host = ConnectionSettings {
+            host: "  ".into(),
+            ..settings()
+        };
+        assert!(no_host.into_parts().is_err());
+
+        let no_nick = ConnectionSettings {
+            nick: String::new(),
+            ..settings()
+        };
+        assert!(no_nick.into_parts().is_err());
+
+        let bad_encoding = ConnectionSettings {
+            legacy_encoding: Some("klingon".into()),
+            ..settings()
+        };
+        assert!(bad_encoding.into_parts().unwrap_err().contains("klingon"));
+    }
+
+    #[test]
+    fn messages_survive_the_round_trip() {
+        let original =
+            Message::parse("@time=2026-01-01T00:00:00Z;flag :alice!a@host PRIVMSG #a :hi there")
+                .unwrap();
+        let converted: IrcMessage = original.clone().into();
+        assert_eq!(converted.command, "PRIVMSG");
+        assert_eq!(converted.source.as_ref().unwrap().name, "alice");
+        assert_eq!(converted.tags[1].value, "");
+        assert_eq!(Message::from(converted), original);
+    }
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let account = Account {
+            name: "alice".into(),
+            password: "sesame".into(),
+        };
+        assert!(!format!("{account:?}").contains("sesame"));
+    }
+}

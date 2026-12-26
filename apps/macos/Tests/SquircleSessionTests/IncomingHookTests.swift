@@ -42,7 +42,9 @@ private final class Clock: @unchecked Sendable {
         model.onEvent(event: .connectionLost(reason: .timedOut, description: "timed out", retryInSeconds: 5))
         model.onEvent(event: .reconnecting)
         model.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil { model.phase == .registered(nick: "alice") })
+        #expect(await waitUntil {
+            model.buffers[0].lines.filter { $0.text == "Registered as alice" }.count == 2
+        })
         clock.advance(by: 3)
         model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "played back"))
         #expect(await waitUntil { heard.count == 1 })

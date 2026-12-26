@@ -1,4 +1,5 @@
 import AppKit
+import SquircleNotifications
 import SquircleSettings
 import SwiftUI
 
@@ -39,9 +40,31 @@ private struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Section {
+                Picker(strings(.notifications), selection: notifications) {
+                    ForEach(NotificationScope.allCases, id: \.self) { scope in
+                        Text(strings.name(of: scope)).tag(scope)
+                    }
+                }
+            } footer: {
+                Text(strings(
+                    SystemNotifications.isAvailable ? .notificationsNote : .notificationsUnavailable
+                ))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ResetRow()
         }
         .formStyle(.grouped)
+    }
+
+    private var notifications: Binding<NotificationScope> {
+        let model = settings
+        return Binding(
+            get: { model.settings.notifications },
+            set: { value in model.update { $0.notifications = value } }
+        )
     }
 
     private var language: Binding<LanguageChoice> {

@@ -26,6 +26,9 @@ public final class Workspace {
     public private(set) var sessions: [UUID: ConnectionModel] = [:]
     /// The server whose pages are on screen.
     public private(set) var selectedServer: UUID?
+    /// Called with everything another person says on any server, and the
+    /// server it was said on.
+    @ObservationIgnored public var onMessage: ((UUID, IncomingMessage) -> Void)?
 
     @ObservationIgnored private let makeSession: @MainActor () -> ConnectionModel
     @ObservationIgnored private var started = false
@@ -139,6 +142,9 @@ public final class Workspace {
         for id in saved where sessions[id] == nil {
             let session = makeSession()
             session.setVisible(false)
+            session.onIncomingMessage = { [weak self] message in
+                self?.onMessage?(id, message)
+            }
             sessions[id] = session
         }
         if let id = selectedServer, sessions[id] == nil {

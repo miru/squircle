@@ -40,6 +40,11 @@ struct ConnectView: View {
             if !useTls, draft.port == "6697" { draft.port = "6667" }
         }
         .onSubmit(connect)
+        // The password is not kept: once a connection is under way and this
+        // form goes away, it is forgotten and has to be typed again. It is
+        // cleared here and not in `connect`, so that a second Return cannot
+        // start a connection without it.
+        .onDisappear { draft.serverPassword = "" }
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Spacer()
@@ -54,7 +59,5 @@ struct ConnectView: View {
     private func connect() {
         guard let settings = draft.settings() else { return }
         model.connect(settings: settings, joining: draft.channelToJoin)
-        // The password is not kept: it has to be typed for each connection.
-        draft.serverPassword = ""
     }
 }

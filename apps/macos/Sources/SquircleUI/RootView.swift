@@ -119,8 +119,8 @@ public struct RootView: View {
         switch session.phase {
         case .registered(let nick): return "\(name): \(nick)"
         case .connecting: return "\(name): \(settings.strings(.connecting))"
-        case .idle, .disconnected, .waitingToReconnect:
-            return "\(name): \(settings.strings(.notConnected))"
+        case .waitingToReconnect: return "\(name): \(settings.strings(.waitingToReconnect))"
+        case .idle, .disconnected: return "\(name): \(settings.strings(.notConnected))"
         }
     }
 
@@ -170,7 +170,8 @@ struct ServerEditing: Identifiable {
 }
 
 extension ConnectionModel {
-    /// Whether a connection is open or being opened.
+    /// Whether a connection is open, being opened, or about to be opened
+    /// again. Disconnecting is what makes sense then, not connecting.
     var isActive: Bool {
         switch phase {
         case .connecting, .registered, .waitingToReconnect: true

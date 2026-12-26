@@ -50,6 +50,7 @@ struct ServerEditor: View {
             Section {
                 TextField(strings(.channels), text: $draft.channels, prompt: Text(strings(.channelsPrompt)))
                 Toggle(strings(.connectAtLaunch), isOn: $draft.connectsAtLaunch)
+                Toggle(strings(.reconnectAutomatically), isOn: $draft.reconnects)
             }
             Section {
                 Picker(strings(.sendEncoding), selection: $draft.sendEncoding) {

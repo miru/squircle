@@ -26,7 +26,7 @@ public struct ServerDraft: Equatable, Sendable {
     public var channels = ""
     public var connectsAtLaunch = false
     /// Whether to connect again when the connection is lost.
-    public var reconnects = false
+    public var reconnects = true
     /// A password typed now. A bouncer such as ZNC expects `user:password`
     /// or `user/network:password`. Left empty, a saved one stays as it is.
     public var password = ""
@@ -57,6 +57,7 @@ public struct ServerDraft: Equatable, Sendable {
         receiveEncoding = profile.receiveEncoding
         channels = profile.channels.joined(separator: " ")
         connectsAtLaunch = profile.connectsAtLaunch
+        reconnects = profile.reconnects
     }
 
     /// What to do with the saved password.
@@ -95,7 +96,8 @@ public struct ServerDraft: Equatable, Sendable {
             sendEncoding: sendEncoding,
             receiveEncoding: receiveEncoding,
             channels: Self.words(channels),
-            connectsAtLaunch: connectsAtLaunch
+            connectsAtLaunch: connectsAtLaunch,
+            reconnects: reconnects
         )
     }
 

@@ -327,6 +327,89 @@ mod tests {
         }
     }
 
+    /// The whole way round over a real socket. Takes as long as the first
+    /// wait before reconnecting, a few seconds.
+    #[test]
+    fn comes_back_after_a_loss_and_rejoins_its_channel() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for visit in 1..=2 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut writer = stream.try_clone().unwrap();
+                let mut lines = BufReader::new(stream).lines().map(Result::unwrap);
+                assert_eq!(lines.next().unwrap(), "CAP LS 302");
+                assert_eq!(lines.next().unwrap(), "NICK alice");
+                assert_eq!(lines.next().unwrap(), "USER alice 0 * alice");
+                writer.write_all(b":srv 001 alice :Welcome\r\n").unwrap();
+                // The first time the client asks; the second time the core
+                // does, without being asked.
+                assert_eq!(lines.next().unwrap(), "JOIN #rust");
+                writer.write_all(b":alice!a@host JOIN #rust\r\n").unwrap();
+                if visit == 2 {
+                    assert_eq!(lines.next().unwrap(), "QUIT");
+                }
+                // Otherwise hang up, the way a restarting server does.
+            }
+        });
+
+        let (listener, events) = collector();
+        let persistent = ConnectionSettings {
+            reconnect: true,
+            ..settings(port)
+        };
+        let connection = IrcConnection::open(persistent, listener).unwrap();
+
+        let mut story = Vec::new();
+        loop {
+            let event = next(&events);
+            match &event {
+                ConnectionEvent::Received { .. } => continue,
+                ConnectionEvent::Registered { .. } if story.len() == 1 => {
+                    connection.send_raw("JOIN #rust".into()).unwrap();
+                }
+                ConnectionEvent::ChannelJoined { .. } if story.len() > 3 => {
+                    connection.quit(None);
+                }
+                _ => {}
+            }
+            let last = matches!(event, ConnectionEvent::Disconnected { .. });
+            story.push(event);
+            if last {
+                break;
+            }
+        }
+        server.join().unwrap();
+
+        let registered = ConnectionEvent::Registered {
+            nick: "alice".into(),
+        };
+        let joined = ConnectionEvent::ChannelJoined {
+            channel: "#rust".into(),
+        };
+        assert_eq!(
+            story,
+            [
+                ConnectionEvent::Connected,
+                registered.clone(),
+                joined.clone(),
+                ConnectionEvent::ConnectionLost {
+                    reason: DisconnectReason::ClosedByServer,
+                    description: "the server closed the connection".into(),
+                    retry_in_seconds: 5,
+                },
+                ConnectionEvent::Reconnecting,
+                ConnectionEvent::Connected,
+                registered,
+                joined,
+                ConnectionEvent::Disconnected {
+                    reason: DisconnectReason::Quit,
+                    description: "disconnected".into(),
+                },
+            ]
+        );
+    }
+
     #[test]
     fn refuses_bad_settings_and_bad_lines() {
         let (listener, _events) = collector();

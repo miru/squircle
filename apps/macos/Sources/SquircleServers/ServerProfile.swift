@@ -26,7 +26,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     public var channels: [String]
     /// Whether to connect to this server when the app starts.
     public var connectsAtLaunch: Bool
-    /// Whether to connect again when the connection is lost.
+    /// Whether to connect again, and go back into the channels we were
+    /// in, when the connection is lost.
     public var reconnects: Bool
 
     public init(
@@ -58,8 +59,7 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         self.receiveEncoding = receiveEncoding
         self.channels = channels
         self.connectsAtLaunch = connectsAtLaunch
-        // Not implemented yet.
-        self.reconnects = false
+        self.reconnects = reconnects
     }
 
     /// What to call the server in lists: its name, or its address when it
@@ -83,13 +83,13 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
             account: nil,
             sendEncoding: sendEncoding.setting,
             receiveEncoding: receiveEncoding.setting,
-            reconnect: false
+            reconnect: reconnects
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, useTls, nick, altNicks, username, realname
-        case sendEncoding, receiveEncoding, channels, connectsAtLaunch
+        case sendEncoding, receiveEncoding, channels, connectsAtLaunch, reconnects
     }
 
     /// Reads a profile written by this or an earlier version. Only the
@@ -113,6 +113,6 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         receiveEncoding = (try? values.decode(TextEncodingChoice.self, forKey: .receiveEncoding)) ?? .utf8
         channels = try values.decodeIfPresent([String].self, forKey: .channels) ?? []
         connectsAtLaunch = try values.decodeIfPresent(Bool.self, forKey: .connectsAtLaunch) ?? false
-        reconnects = false
+        reconnects = try values.decodeIfPresent(Bool.self, forKey: .reconnects) ?? true
     }
 }

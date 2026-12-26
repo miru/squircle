@@ -1,0 +1,13 @@
+[package]
+name = "squircle-client"
+description = "IRC session logic for Squircle: registration, capabilities and SASL as a state machine. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+squircle-proto = { path = "../squircle-proto" }
+
+[lints]
+workspace = true

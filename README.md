@@ -100,6 +100,19 @@ swift test
 swift run Squircle
 ```
 
+To get an app with its icon, which you can keep in the Dock, build the bundle instead of
+using `swift run`. This needs Xcode 26 or later; the bundle is signed for this Mac only.
+
+```sh
+scripts/build-macos-app.sh
+open target/Squircle.app
+```
+
+The bundled app keeps its settings (language, colours, font) apart from the ones of
+`swift run`, so they start from the defaults once. Saved servers and passwords are shared.
+The icon is the Icon Composer file `apps/macos/Icon/AppIcon.icon`. As of 2026-12-26 the
+script and the icon have not been tried on a Mac yet.
+
 The oldest macOS the app runs on is 14. The same value is passed to the Rust build
 (`MACOSX_DEPLOYMENT_TARGET`); without it the linker warns about every C object in the core.
 

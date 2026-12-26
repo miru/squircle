@@ -6,6 +6,10 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- The app has an icon: a speech bubble in the shape of a squircle with a hash sign cut out,
+  on teal. It is kept as an Icon Composer file in `apps/macos/Icon/AppIcon.icon`.
+  `scripts/build-macos-app.sh` builds `target/Squircle.app` with the icon, an `Info.plist`
+  (`apps/macos/Bundle/Info.plist`) and an ad hoc signature. Not yet tried on a Mac.
 - A lost connection is taken up again by itself. The core waits 5 seconds before the
   first new attempt and twice as long after each failure, up to 5 minutes; a session that
   stayed connected for a minute makes the wait short again. It goes back into the channels

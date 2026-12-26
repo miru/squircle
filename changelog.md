@@ -14,7 +14,7 @@ A record of development. Newest entries first.
   500 lines. What a bouncer plays back when we connect is left out: a message that the
   server dates more than two minutes before it arrives counts as history (this needs the
   `server-time` capability, which the core asks for). Compiled without warnings and tested
-  on a Mac (127 of 129 tests pass; the other two cannot write their files in the checking
+  on a Mac (150 of 152 tests pass; the other two cannot write their files in the checking
   environment and are untouched by this change). Not yet seen on screen.
 - Channels can be added and removed in the list on the left. Each server has a plus button,
   and "Add Channel…" in its menu (right click): type a name, with or without `#`, and the

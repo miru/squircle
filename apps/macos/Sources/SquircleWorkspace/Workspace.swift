@@ -94,6 +94,44 @@ public final class Workspace {
         sessions[id]?.disconnect()
     }
 
+    /// Adds a channel to a server: joins it now when connected, shows its
+    /// page, and saves it with the server so that it is joined on every
+    /// later connection. Returns `false`, and does nothing, when the name
+    /// cannot be a channel's or the server is not there.
+    ///
+    /// Throws when the server could not be saved. The channel is joined
+    /// all the same.
+    @discardableResult
+    public func addChannel(_ typed: String, to id: UUID) throws -> Bool {
+        guard let name = ChannelName.normalized(typed),
+              var profile = servers.profile(id), let session = sessions[id]
+        else { return false }
+        let page = BufferID(name: name)
+        session.join(name)
+        select(Place(server: id, buffer: page))
+        if !profile.channels.contains(where: { BufferID(name: $0) == page }) {
+            profile.channels.append(name)
+            try servers.save(profile)
+        }
+        return true
+    }
+
+    /// Removes a page from the list. A channel is left, and is no longer
+    /// joined when its server connects. The server's own page stays.
+    ///
+    /// Throws when the server could not be saved. The page is removed all
+    /// the same.
+    public func removePage(_ place: Place) throws {
+        guard place.buffer != .server, let session = sessions[place.server] else { return }
+        session.close(place.buffer)
+        guard var profile = servers.profile(place.server) else { return }
+        let kept = profile.channels.filter { BufferID(name: $0) != place.buffer }
+        if kept != profile.channels {
+            profile.channels = kept
+            try servers.save(profile)
+        }
+    }
+
     /// Shows the first server and connects those marked to connect when
     /// the app starts. Does this once, however often it is called.
     public func start() {

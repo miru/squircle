@@ -52,6 +52,13 @@ public final class ConnectionModel: IrcConnectionListener {
     /// then shown.
     @ObservationIgnored private var channelsToJoin: [String] = []
     @ObservationIgnored private var channelToShow: BufferID?
+    /// Whether the first channel joined on being welcomed is to be shown.
+    /// Not once the user has picked a channel to join themselves.
+    @ObservationIgnored private var showsFirstChannel = false
+    /// Channels whose pages the user removed and that we have not been
+    /// seen to leave yet. Nothing makes a page for them again, and should
+    /// we find ourselves back in one, we leave it.
+    @ObservationIgnored private var leaving: Set<BufferID> = []
     @ObservationIgnored private var nextLineID = 0
     @ObservationIgnored private let now: @Sendable () -> Date
     /// When the server welcomed us on the connection that is open now.
@@ -131,6 +138,74 @@ public final class ConnectionModel: IrcConnectionListener {
         select(buffers[ensureBuffer(named: cleaned)].id)
     }
 
+    /// Goes into a channel and shows its page. Before the server has
+    /// welcomed us, the channel is joined once it does; without a
+    /// connection only the page is made.
+    public func join(_ channel: String) {
+        let name = channel.trimmed
+        guard !name.isEmpty else { return }
+        let id = buffers[ensureBuffer(named: name)].id
+        leaving.remove(id)
+        showsFirstChannel = false
+        channelToShow = nil
+        select(id)
+        guard let connection else { return }
+        switch phase {
+        case .registered:
+            do {
+                try connection.send(message: IrcMessage(
+                    tags: [],
+                    source: nil,
+                    command: "JOIN",
+                    params: [name]
+                ))
+            } catch {
+                add(.error, "Could not join \(name): \(String(describing: error))", to: id)
+            }
+        case .connecting, .waitingToReconnect:
+            if !channelsToJoin.contains(where: { BufferID(name: $0) == id }) {
+                channelsToJoin.append(name)
+            }
+        case .idle, .disconnected:
+            break
+        }
+    }
+
+    /// Removes a page from the list. A channel we are in is left first.
+    /// The server's own page stays.
+    public func close(_ id: BufferID) {
+        guard id != .server, let slot = position(of: id) else { return }
+        let page = buffers[slot]
+        if page.kind == .channel, let connection {
+            channelsToJoin.removeAll { BufferID(name: $0) == id }
+            switch phase {
+            case .registered where page.isJoined:
+                leaving.insert(id)
+                do {
+                    try connection.send(message: IrcMessage(
+                        tags: [],
+                        source: nil,
+                        command: "PART",
+                        params: [page.name]
+                    ))
+                } catch {
+                    add(.error, "Could not leave \(page.name): \(String(describing: error))", to: .server)
+                }
+            case .connecting, .waitingToReconnect:
+                // There is no server to tell, and the core means to go
+                // back into the channel. It is left when that happens.
+                leaving.insert(id)
+            case .registered, .idle, .disconnected:
+                break
+            }
+        }
+        buffers.remove(at: slot)
+        if selectedID == id {
+            // The page above it; at the least the server's.
+            select(buffers[max(0, slot - 1)].id)
+        }
+    }
+
     /// Opens a connection. `channels` are joined once the server welcomes
     /// us. Does nothing while a connection is already open.
     public func connect(settings: ConnectionSettings, joining channels: [String] = []) {
@@ -139,6 +214,8 @@ public final class ConnectionModel: IrcConnectionListener {
         nick = settings.nick
         channelsToJoin = channels
         channelToShow = nil
+        showsFirstChannel = true
+        leaving = []
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
         do {
@@ -178,6 +255,7 @@ public final class ConnectionModel: IrcConnectionListener {
             case .raw(let line):
                 // Not shown: a command can carry a password.
                 try connection.sendRaw(line: line)
+                stopLeaving(channelsJoinedBy: line)
             case .message(let destination, let text):
                 try connection.send(message: IrcMessage(
                     tags: [],
@@ -251,6 +329,17 @@ public final class ConnectionModel: IrcConnectionListener {
                 add(.error, "Could not send: \(description)", to: .server)
             }
         case .channelJoined(let channel):
+            if leaving.contains(BufferID(name: channel)), buffer(named: channel) == nil {
+                // The user removed this channel while there was no server
+                // to tell. Now there is.
+                _ = try? connection?.send(message: IrcMessage(
+                    tags: [],
+                    source: nil,
+                    command: "PART",
+                    params: [channel]
+                ))
+                return
+            }
             let slot = ensureBuffer(named: channel)
             buffers[slot].isJoined = true
             if buffers[slot].id == channelToShow {
@@ -258,6 +347,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 select(buffers[slot].id)
             }
         case .channelLeft(let channel):
+            leaving.remove(BufferID(name: channel))
             if let slot = position(of: BufferID(name: channel)) {
                 buffers[slot].isJoined = false
             }
@@ -287,6 +377,7 @@ public final class ConnectionModel: IrcConnectionListener {
         case .disconnected(_, let description):
             connection = nil
             welcomedAt = nil
+            leaving = []
             phase = .disconnected(reason: description)
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
@@ -301,6 +392,11 @@ public final class ConnectionModel: IrcConnectionListener {
         case .server:
             add(routed.kind, routed.text, to: .server)
         case .buffer(let name):
+            let id = BufferID(name: name)
+            if leaving.contains(id), position(of: id) == nil {
+                // Said in a channel whose page the user has just removed.
+                return
+            }
             let slot = ensureBuffer(named: name)
             add(routed.kind, routed.text, to: buffers[slot].id)
             let beingRead = isVisible && buffers[slot].id == selectedID
@@ -322,6 +418,8 @@ public final class ConnectionModel: IrcConnectionListener {
         guard let connection else { return }
         let channels = channelsToJoin
         channelsToJoin = []
+        let showsFirst = showsFirstChannel
+        showsFirstChannel = false
         for channel in channels {
             do {
                 try connection.send(message: IrcMessage(
@@ -330,12 +428,22 @@ public final class ConnectionModel: IrcConnectionListener {
                     command: "JOIN",
                     params: [channel]
                 ))
-                if channelToShow == nil {
+                if showsFirst, channelToShow == nil {
                     channelToShow = BufferID(name: channel)
                 }
             } catch {
                 add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
             }
+        }
+    }
+
+    /// A `JOIN` typed as a command means the user wants those channels
+    /// after all, whatever was removed before.
+    private func stopLeaving(channelsJoinedBy line: String) {
+        let words = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard words.count >= 2, words[0].uppercased() == "JOIN" else { return }
+        for name in words[1].split(separator: ",") {
+            leaving.remove(BufferID(name: String(name)))
         }
     }
 

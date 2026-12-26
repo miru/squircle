@@ -191,6 +191,79 @@ private func makeWorkspace(
         #expect(workspace.selection == nil)
         #expect(workspace.sessions.isEmpty)
     }
+
+    @Test func addingAChannelJoinsItAndSavesItWithTheServer() async throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club])
+        workspace.connect(cafe.id)
+        workspace.sessions[cafe.id]?.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil { recorder.connections.first?.messages.count == 2 })
+
+        // Typed without its sign, on the server that is not on screen.
+        workspace.select(Workspace.Place(server: club.id))
+        #expect(try workspace.addChannel(" zig ", to: cafe.id))
+
+        #expect(recorder.connections.first?.messages.last == "JOIN #zig")
+        #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift", "#zig"])
+        #expect(workspace.servers.profile(club.id)?.channels == [])
+        // The new channel is shown.
+        #expect(workspace.selection == Workspace.Place(server: cafe.id, buffer: BufferID(name: "#zig")))
+    }
+
+    @Test func aChannelAlreadySavedIsNotSavedTwice() throws {
+        let (workspace, _) = try makeWorkspace([cafe])
+        #expect(try workspace.addChannel("#RUST", to: cafe.id))
+        #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift"])
+    }
+
+    @Test func aChannelAddedWhileNotConnectedIsJoinedOnTheNextConnection() async throws {
+        let (workspace, recorder) = try makeWorkspace([club])
+        #expect(try workspace.addChannel("#zig", to: club.id))
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.sessions[club.id]?.buffer(named: "#zig")?.isJoined == false)
+
+        workspace.connect(club.id)
+        workspace.sessions[club.id]?.onEvent(event: .registered(nick: "alicia"))
+        #expect(await waitUntil { recorder.connections.first?.messages == ["JOIN #zig"] })
+    }
+
+    @Test func aNameThatCannotBeAChannelIsNotAdded() throws {
+        let (workspace, _) = try makeWorkspace([cafe])
+        #expect(try workspace.addChannel("two words", to: cafe.id) == false)
+        #expect(try workspace.addChannel("#zig", to: UUID()) == false)
+        #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift"])
+        #expect(workspace.sessions[cafe.id]?.buffers.count == 1)
+    }
+
+    @Test func removingAChannelLeavesItAndForgetsIt() async throws {
+        let (workspace, recorder) = try makeWorkspace([cafe])
+        workspace.connect(cafe.id)
+        let session = try #require(workspace.sessions[cafe.id])
+        session.onEvent(event: .registered(nick: "alice"))
+        session.onEvent(event: .channelJoined(channel: "#rust"))
+        session.onEvent(event: .channelJoined(channel: "#swift"))
+        #expect(await waitUntil { session.buffer(named: "#swift")?.isJoined == true })
+
+        try workspace.removePage(Workspace.Place(server: cafe.id, buffer: BufferID(name: "#Rust")))
+        #expect(recorder.connections.first?.messages.last == "PART #rust")
+        #expect(session.buffer(named: "#rust") == nil)
+        #expect(workspace.servers.profile(cafe.id)?.channels == ["#swift"])
+
+        // Connecting afresh does not go back into it.
+        workspace.disconnect(cafe.id)
+        session.onEvent(event: .disconnected(reason: .quit, description: "quit"))
+        #expect(await waitUntil { session.phase == .disconnected(reason: "quit") })
+        workspace.connect(cafe.id)
+        session.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil { recorder.connections.last?.messages == ["JOIN #swift"] })
+        #expect(recorder.connections.count == 2)
+    }
+
+    @Test func removingAPageThatIsNotThereChangesNothing() throws {
+        let (workspace, _) = try makeWorkspace([cafe])
+        try workspace.removePage(Workspace.Place(server: cafe.id))
+        try workspace.removePage(Workspace.Place(server: UUID(), buffer: BufferID(name: "#rust")))
+        #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift"])
+    }
 }
 
 /// Japanese on a server that uses ISO-2022-JP, through everything between

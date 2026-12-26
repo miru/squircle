@@ -12,23 +12,52 @@ struct Sidebar: View {
     /// Asks whether to delete a server.
     let delete: (ServerProfile) -> Void
 
+    /// The server a channel is being added to, while its form is open.
+    @State private var addingChannel: ServerProfile?
+    /// Why the saved channels could not be changed, when they could not.
+    @State private var channelProblem: String?
+
     @Environment(SettingsModel.self) private var settings
 
     var body: some View {
         List(selection: selection) {
             ForEach(workspace.servers.profiles) { profile in
                 Section {
-                    ServerRow(profile: profile, session: workspace.sessions[profile.id])
-                        .tag(Workspace.Place(server: profile.id))
-                        .contextMenu { menu(for: profile) }
+                    ServerRow(
+                        profile: profile,
+                        session: workspace.sessions[profile.id],
+                        addChannelHelp: settings.strings(.addChannel),
+                        addChannel: { addingChannel = profile }
+                    )
+                    .tag(Workspace.Place(server: profile.id))
+                    .contextMenu { menu(for: profile) }
                     if let session = workspace.sessions[profile.id] {
                         ForEach(session.buffers.dropFirst()) { buffer in
+                            let place = Workspace.Place(server: profile.id, buffer: buffer.id)
                             BufferRow(buffer: buffer)
-                                .tag(Workspace.Place(server: profile.id, buffer: buffer.id))
+                                .tag(place)
+                                .contextMenu { menu(for: buffer, at: place) }
                         }
                     }
                 }
             }
+        }
+        .sheet(item: $addingChannel) { profile in
+            ChannelAdder(serverName: profile.displayName) { name in
+                changeChannels { _ = try workspace.addChannel(name, to: profile.id) }
+            }
+            .environment(settings)
+        }
+        .alert(
+            channelProblem ?? "",
+            isPresented: Binding(
+                get: { channelProblem != nil },
+                set: { shown in
+                    if !shown { channelProblem = nil }
+                }
+            )
+        ) {
+            Button("OK") {}
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
@@ -68,9 +97,29 @@ struct Sidebar: View {
         } else {
             Button(strings(.connect)) { workspace.connect(profile.id) }
         }
+        Button(strings(.addChannel)) { addingChannel = profile }
         Divider()
         Button(strings(.editServer)) { edit(profile) }
         Button(strings(.deleteServer), role: .destructive) { delete(profile) }
+    }
+
+    /// What can be done with a channel or a conversation in the list.
+    @ViewBuilder
+    private func menu(for buffer: Buffer, at place: Workspace.Place) -> some View {
+        let strings = settings.strings
+        Button(strings(buffer.kind == .channel ? .leaveChannel : .closeConversation)) {
+            changeChannels { try workspace.removePage(place) }
+        }
+    }
+
+    /// Adds or removes a channel. What is on screen changes even when the
+    /// server's saved channels could not be changed to match; that is said.
+    private func changeChannels(_ change: () throws -> Void) {
+        do {
+            try change()
+        } catch {
+            channelProblem = settings.strings.channelNotSaved(reason: String(describing: error))
+        }
     }
 }
 
@@ -78,15 +127,27 @@ struct Sidebar: View {
 private struct ServerRow: View {
     let profile: ServerProfile
     let session: ConnectionModel?
+    /// What the button that adds a channel is called.
+    let addChannelHelp: String
+    let addChannel: () -> Void
 
     var body: some View {
-        Label {
-            Text(profile.displayName).fontWeight(.semibold)
-        } icon: {
-            Image(systemName: "server.rack")
+        HStack(spacing: 4) {
+            Label {
+                Text(profile.displayName).fontWeight(.semibold)
+            } icon: {
+                Image(systemName: "server.rack")
+            }
+            // A server that is not connected is shown fainter.
+            .foregroundStyle(session?.isActive == true ? Color.primary : Color.secondary)
+            Spacer(minLength: 0)
+            Button(action: addChannel) {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.borderless)
+            .help(addChannelHelp)
+            .accessibilityLabel(addChannelHelp)
         }
-        // A server that is not connected is shown fainter.
-        .foregroundStyle(session?.isActive == true ? Color.primary : Color.secondary)
     }
 }
 

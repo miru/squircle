@@ -39,6 +39,12 @@ public enum TextKey: CaseIterable, Sendable {
     case connect
     case disconnect
     case connecting
+    // Channels in the list.
+    case addChannel
+    case addChannelNote
+    case add
+    case leaveChannel
+    case closeConversation
     // A conversation.
     case message
     case commandPrompt
@@ -121,6 +127,23 @@ public struct Strings: Equatable, Sendable {
         switch language {
         case .english: "Could not save: \(reason)"
         case .japanese: "保存できませんでした：\(reason)"
+        }
+    }
+
+    /// The heading of the form that adds a channel to a server.
+    public func addChannelTitle(server: String) -> String {
+        switch language {
+        case .english: "Add a channel to “\(server)”"
+        case .japanese: "「\(server)」にチャンネルを追加"
+        }
+    }
+
+    /// A channel was added or removed on screen, and the server's saved
+    /// channels could not be changed to match.
+    public func channelNotSaved(reason: String) -> String {
+        switch language {
+        case .english: "The server’s saved channels could not be updated: \(reason)"
+        case .japanese: "サーバーに保存するチャンネルを更新できませんでした：\(reason)"
         }
     }
 
@@ -211,6 +234,13 @@ public struct Strings: Equatable, Sendable {
         case .connect: "Connect"
         case .disconnect: "Disconnect"
         case .connecting: "Connecting…"
+        case .addChannel: "Add Channel…"
+        case .addChannelNote:
+            "Joined now if the server is connected, and each time it connects. "
+                + "A name typed without # gets one."
+        case .add: "Add"
+        case .leaveChannel: "Leave and Remove Channel"
+        case .closeConversation: "Close Conversation"
         case .message: "Message"
         case .commandPrompt: "/command, such as /join #channel"
         case .settingsGeneral: "General"
@@ -287,6 +317,13 @@ public struct Strings: Equatable, Sendable {
         case .connect: "接続"
         case .disconnect: "切断"
         case .connecting: "接続中…"
+        case .addChannel: "チャンネルを追加…"
+        case .addChannelNote:
+            "接続中ならすぐに参加し、次回からは接続のたびに参加します。"
+                + "# を付けずに入力した名前には # を補います。"
+        case .add: "追加"
+        case .leaveChannel: "退出して一覧から削除"
+        case .closeConversation: "会話を閉じる"
         case .message: "メッセージ"
         case .commandPrompt: "/コマンド（例：/join #channel）"
         case .settingsGeneral: "一般"

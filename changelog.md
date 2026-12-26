@@ -6,6 +6,9 @@ A record of development. Newest entries first.
 
 ## 2026-12-26
 
+- `squircle-client` now keeps track of the channels we are in: members, their ranks and
+  topics, and our own nickname after registration. The new events are not exposed through
+  `squircle-ffi` yet.
 - Documentation: added an English README (`README.md`), moved the Japanese one to
   `README_ja.md`, and added this changelog and the hand-over records under `docs/ai/`.
 - Documentation: recorded the verified steps for compiling the generated Swift bindings.

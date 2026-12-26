@@ -246,14 +246,19 @@ pub enum DisconnectReason {
     ConnectionLost,
 }
 
-impl From<EngineEvent> for ConnectionEvent {
-    fn from(event: EngineEvent) -> Self {
-        match event {
+impl ConnectionEvent {
+    /// Turns an engine event into the event the user interface sees.
+    ///
+    /// Gives `None` for the events that are not part of this API yet:
+    /// those about channels and about a change of our own nickname. The
+    /// messages behind them still arrive as [`ConnectionEvent::Received`].
+    pub(crate) fn from_engine(event: EngineEvent) -> Option<Self> {
+        Some(match event {
             EngineEvent::Connected => Self::Connected,
             EngineEvent::Received(message) => Self::Received {
                 message: message.into(),
             },
-            EngineEvent::Session(event) => event.into(),
+            EngineEvent::Session(event) => return Self::from_session(event),
             EngineEvent::Rejected(Rejected::TooLong) => Self::UnusableLine {
                 description: "the line was too long".to_owned(),
             },
@@ -273,13 +278,11 @@ impl From<EngineEvent> for ConnectionEvent {
                     Disconnect::Io(_) => DisconnectReason::ConnectionLost,
                 },
             },
-        }
+        })
     }
-}
 
-impl From<Event> for ConnectionEvent {
-    fn from(event: Event) -> Self {
-        match event {
+    fn from_session(event: Event) -> Option<Self> {
+        Some(match event {
             Event::Registered { nick } => Self::Registered { nick },
             Event::LoggedIn { account } => Self::LoggedIn { account },
             Event::AuthenticationFailed(failure) => Self::AuthenticationFailed {
@@ -291,7 +294,12 @@ impl From<Event> for ConnectionEvent {
             },
             Event::NickRejected { rejected, trying } => Self::NickRejected { rejected, trying },
             Event::ServerError(text) => Self::ServerError { text },
-        }
+            Event::Joined { .. }
+            | Event::Left { .. }
+            | Event::MembersChanged { .. }
+            | Event::TopicChanged { .. }
+            | Event::NickChanged { .. } => return None,
+        })
     }
 }
 
@@ -311,6 +319,47 @@ mod tests {
             server_password: None,
             account: None,
             legacy_encoding: None,
+        }
+    }
+
+    #[test]
+    fn passes_on_only_the_events_that_are_part_of_the_api() {
+        let registered = EngineEvent::Session(Event::Registered {
+            nick: "alice".into(),
+        });
+        assert_eq!(
+            ConnectionEvent::from_engine(registered),
+            Some(ConnectionEvent::Registered {
+                nick: "alice".into()
+            })
+        );
+        assert_eq!(
+            ConnectionEvent::from_engine(EngineEvent::Connected),
+            Some(ConnectionEvent::Connected)
+        );
+
+        // Channel tracking is not exposed to user interfaces yet.
+        for event in [
+            Event::Joined {
+                channel: "#rust".into(),
+            },
+            Event::Left {
+                channel: "#rust".into(),
+            },
+            Event::MembersChanged {
+                channel: "#rust".into(),
+            },
+            Event::TopicChanged {
+                channel: "#rust".into(),
+            },
+            Event::NickChanged {
+                nick: "alicia".into(),
+            },
+        ] {
+            assert_eq!(
+                ConnectionEvent::from_engine(EngineEvent::Session(event)),
+                None
+            );
         }
     }
 

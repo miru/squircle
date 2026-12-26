@@ -6,8 +6,9 @@
 //! telling the user about. That keeps it independent of the transport and
 //! lets every exchange be tested as plain data.
 //!
-//! This first part covers the start of a session: registration, capability
-//! negotiation, SASL authentication and keep-alive.
+//! It covers the start of a session (registration, capability negotiation,
+//! SASL authentication), keep-alive, and keeping track of the channels we
+//! are in: their members, ranks and topics.
 //!
 //! ```
 //! use squircle_client::{Config, Event, Session};
@@ -24,11 +25,13 @@
 //! ```
 
 mod caps;
+mod channels;
 mod config;
 mod isupport;
 mod sasl;
 mod session;
 
+pub use channels::{Channel, Channels, Member};
 pub use config::{Config, SaslPlain};
 pub use isupport::Isupport;
 pub use session::{Actions, AuthFailure, Event, Session};

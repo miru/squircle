@@ -121,7 +121,9 @@ fn deliver(mut events: Events, listener: Arc<dyn IrcConnectionListener>) {
         .name("squircle-events".to_owned())
         .spawn(move || {
             while let Some(event) = events.blocking_recv() {
-                listener.on_event(event.into());
+                if let Some(event) = ConnectionEvent::from_engine(event) {
+                    listener.on_event(event);
+                }
             }
         });
     // If the system cannot start a thread, the event receiver is dropped

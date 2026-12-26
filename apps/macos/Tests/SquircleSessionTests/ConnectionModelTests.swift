@@ -1,13 +1,14 @@
 import SquircleCore
 import SquircleSession
+import SquircleTestSupport
 import Testing
 
 /// A model wired to a connection that goes nowhere.
 @MainActor
-private func connectedModel(joining channel: String? = nil) -> (ConnectionModel, FakeConnection) {
+private func connectedModel(joining channels: [String] = []) -> (ConnectionModel, FakeConnection) {
     let fake = FakeConnection()
     let model = ConnectionModel(open: { _, _ in fake })
-    model.connect(settings: settings(), joining: channel)
+    model.connect(settings: settings(), joining: channels)
     return (model, fake)
 }
 
@@ -44,7 +45,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
             recorder.opened.append(settings)
             return FakeConnection()
         })
-        model.connect(settings: settings(port: 6697, nick: "alice"), joining: nil)
+        model.connect(settings: settings(port: 6697, nick: "alice"), joining: [])
 
         #expect(model.phase == .connecting)
         #expect(recorder.opened.count == 1)
@@ -54,7 +55,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(model.buffers.first?.name == "127.0.0.1")
 
         // A second request while one is open does nothing.
-        model.connect(settings: settings(), joining: nil)
+        model.connect(settings: settings(), joining: [])
         #expect(recorder.opened.count == 1)
     }
 
@@ -62,7 +63,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         let model = ConnectionModel(open: { _, _ in
             throw Trouble(description: "the host is empty")
         })
-        model.connect(settings: settings(), joining: nil)
+        model.connect(settings: settings(), joining: [])
 
         guard case .disconnected = model.phase else {
             Issue.record("expected disconnected, got \(model.phase)")
@@ -77,7 +78,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         let model = ConnectionModel(open: { _, _ in fake })
         var withPassword = settings()
         withPassword.serverPassword = "alice:sesame"
-        model.connect(settings: withPassword, joining: nil)
+        model.connect(settings: withPassword, joining: [])
         model.submit("/PASS alice:sesame")
         model.onEvent(event: .registered(nick: "alice"))
         #expect(await waitUntil { model.phase == .registered(nick: "alice") })
@@ -89,7 +90,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
     }
 
     @Test func registrationJoinsTheChannelAskedFor() async {
-        let (model, fake) = connectedModel(joining: "#rust")
+        let (model, fake) = connectedModel(joining: ["#rust"])
         model.onEvent(event: .connected)
         model.onEvent(event: .registered(nick: "alice_"))
 
@@ -100,6 +101,45 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         // Once the server confirms, the channel asked for is shown.
         model.onEvent(event: .channelJoined(channel: "#rust"))
         #expect(await waitUntil { model.selected.name == "#rust" })
+    }
+
+    @Test func registrationJoinsEveryChannelAskedForAndShowsTheFirst() async {
+        let (model, fake) = connectedModel(joining: ["#rust", "#swift", "#go"])
+        model.onEvent(event: .registered(nick: "alice"))
+
+        #expect(await waitUntil(seconds: 3) { fake.messages.count == 3 })
+        #expect(fake.messages == ["JOIN #rust", "JOIN #swift", "JOIN #go"])
+
+        model.onEvent(event: .channelJoined(channel: "#swift"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil(seconds: 3) { model.buffer(named: "#rust")?.isJoined == true })
+        #expect(model.selected.name == "#rust")
+    }
+
+    @Test func aConnectionThatIsNotOnScreenCountsEverythingAsUnread() async throws {
+        let (model, _) = await modelInRust()
+        let rust = try #require(model.buffer(named: "#rust"))
+        model.select(rust.id)
+        #expect(model.isVisible)
+
+        // Another server's pages are on screen now.
+        model.setVisible(false)
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "anyone here?"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "hello?"))
+        #expect(await waitUntil(seconds: 3) { model.buffer(named: "#rust")?.unread == 2 })
+        #expect(model.unread == 2)
+
+        // Coming back to it reads the page that is shown.
+        model.setVisible(true)
+        #expect(model.buffer(named: "#rust")?.unread == 0)
+        #expect(model.unread == 0)
+    }
+
+    @Test func aProblemFromOutsideIsShownOnTheServerPage() {
+        let model = ConnectionModel(open: { _, _ in FakeConnection() })
+        model.report("The saved password could not be read")
+        #expect(model.buffers.first?.lines.last?.kind == .error)
+        #expect(model.buffers.first?.lines.last?.text == "The saved password could not be read")
     }
 
     @Test func registrationWithoutAChannelJoinsNothing() async {
@@ -287,7 +327,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
     @Test func aPageKeepsOnlyItsLatestLines() async {
         let fake = FakeConnection()
         let model = ConnectionModel(open: { _, _ in fake }, linesKeptPerBuffer: 3)
-        model.connect(settings: settings(), joining: nil)
+        model.connect(settings: settings(), joining: [])
         for number in 1...5 {
             model.onEvent(event: received(from: "srv", "372", "alice", "line \(number)"))
         }
@@ -302,7 +342,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
             recorder.opened.append(settings)
             return fake
         })
-        model.connect(settings: settings(), joining: nil)
+        model.connect(settings: settings(), joining: [])
         model.onEvent(event: .registered(nick: "alice"))
         model.onEvent(event: .channelJoined(channel: "#rust"))
         #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == true })
@@ -319,7 +359,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         model.submit("/join #rust")
         #expect(fake.lines.isEmpty)
 
-        model.connect(settings: settings(), joining: nil)
+        model.connect(settings: settings(), joining: [])
         #expect(recorder.opened.count == 2)
         #expect(model.phase == .connecting)
     }

@@ -1,20 +1,25 @@
 import AppKit
-import SquircleSession
+import SquircleServers
 import SquircleSettings
 import SquircleUI
+import SquircleWorkspace
 import SwiftUI
 
 @main
 struct SquircleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = ConnectionModel()
+    /// The saved servers, read from the user's Library, their passwords
+    /// in the keychain, and a connection for each.
+    @State private var workspace = Workspace(
+        servers: ServerList(storage: FileServerStorage.standard(), vault: KeychainVault())
+    )
     /// What holds for the whole app. Read from the user's defaults.
     @State private var settings = SettingsModel()
 
     var body: some Scene {
-        // One connection, so one window.
+        // One window for every server.
         Window("Squircle", id: "main") {
-            RootView(model: model)
+            RootView(workspace: workspace)
                 .squircleSettings(settings)
         }
         // Opened from the app menu, or with Command-comma.

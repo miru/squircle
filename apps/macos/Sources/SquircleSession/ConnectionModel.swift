@@ -30,6 +30,9 @@ public final class ConnectionModel: IrcConnectionListener {
     ]
     /// The page being read. What the user types is said there.
     public private(set) var selectedID: BufferID = .server
+    /// Whether this connection's pages are on screen. While they are not,
+    /// everything said counts as unread, the page being read included.
+    public private(set) var isVisible = true
 
     @ObservationIgnored private let open: ConnectionOpener
     @ObservationIgnored private let linesKeptPerBuffer: Int
@@ -38,8 +41,9 @@ public final class ConnectionModel: IrcConnectionListener {
     @ObservationIgnored private nonisolated let events: AsyncStream<ConnectionEvent>.Continuation
     /// Our nickname: the one asked for, then the one the server gave us.
     @ObservationIgnored private var nick = ""
-    /// The channel to join once the server welcomes us, and then to show.
-    @ObservationIgnored private var channelToJoin: String?
+    /// The channels to join once the server welcomes us. The first one is
+    /// then shown.
+    @ObservationIgnored private var channelsToJoin: [String] = []
     @ObservationIgnored private var channelToShow: BufferID?
     @ObservationIgnored private var nextLineID = 0
 
@@ -79,12 +83,32 @@ public final class ConnectionModel: IrcConnectionListener {
         return buffers.first { $0.id == id }
     }
 
-    /// Shows a page and marks it as read. Does nothing for a page that
-    /// does not exist.
+    /// How many things were said on all pages since they were last read.
+    public var unread: Int {
+        buffers.reduce(0) { $0 + $1.unread }
+    }
+
+    /// Shows a page and, when this connection is on screen, marks it as
+    /// read. Does nothing for a page that does not exist.
     public func select(_ id: BufferID) {
         guard let slot = position(of: id) else { return }
         selectedID = id
-        buffers[slot].unread = 0
+        if isVisible { buffers[slot].unread = 0 }
+    }
+
+    /// Says whether this connection's pages are on screen. Coming on
+    /// screen reads the page that is shown.
+    public func setVisible(_ visible: Bool) {
+        isVisible = visible
+        if visible, let slot = position(of: selectedID) {
+            buffers[slot].unread = 0
+        }
+    }
+
+    /// Shows a problem that did not come from the connection itself, such
+    /// as a saved password that could not be read.
+    public func report(_ problem: String) {
+        add(.error, problem, to: .server)
     }
 
     /// Shows the page of a channel or person, making it if need be.
@@ -94,13 +118,13 @@ public final class ConnectionModel: IrcConnectionListener {
         select(buffers[ensureBuffer(named: cleaned)].id)
     }
 
-    /// Opens a connection. `channel` is joined once the server welcomes us.
-    /// Does nothing while a connection is already open.
-    public func connect(settings: ConnectionSettings, joining channel: String?) {
+    /// Opens a connection. `channels` are joined once the server welcomes
+    /// us. Does nothing while a connection is already open.
+    public func connect(settings: ConnectionSettings, joining channels: [String] = []) {
         guard connection == nil else { return }
         phase = .connecting
         nick = settings.nick
-        channelToJoin = channel
+        channelsToJoin = channels
         channelToShow = nil
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
@@ -169,7 +193,7 @@ public final class ConnectionModel: IrcConnectionListener {
             nick = given
             phase = .registered(nick: given)
             add(.status, "Registered as \(given)", to: .server)
-            joinChannelAskedFor()
+            joinChannelsAskedFor()
         case .loggedIn(let account):
             add(.status, "Logged in as \(account)", to: .server)
         case .authenticationFailed(let reason):
@@ -235,25 +259,31 @@ public final class ConnectionModel: IrcConnectionListener {
         case .buffer(let name):
             let slot = ensureBuffer(named: name)
             add(routed.kind, routed.text, to: buffers[slot].id)
-            if routed.kind == .message, buffers[slot].id != selectedID {
+            let beingRead = isVisible && buffers[slot].id == selectedID
+            if routed.kind == .message, !beingRead {
                 buffers[slot].unread += 1
             }
         }
     }
 
-    private func joinChannelAskedFor() {
-        guard let channel = channelToJoin, let connection else { return }
-        channelToJoin = nil
-        do {
-            try connection.send(message: IrcMessage(
-                tags: [],
-                source: nil,
-                command: "JOIN",
-                params: [channel]
-            ))
-            channelToShow = BufferID(name: channel)
-        } catch {
-            add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
+    private func joinChannelsAskedFor() {
+        guard let connection else { return }
+        let channels = channelsToJoin
+        channelsToJoin = []
+        for channel in channels {
+            do {
+                try connection.send(message: IrcMessage(
+                    tags: [],
+                    source: nil,
+                    command: "JOIN",
+                    params: [channel]
+                ))
+                if channelToShow == nil {
+                    channelToShow = BufferID(name: channel)
+                }
+            } catch {
+                add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
+            }
         }
     }
 

@@ -1,27 +1,179 @@
+import SquircleServers
 import SquircleSession
+import SquircleSettings
+import SquircleWorkspace
 import SwiftUI
 
-/// The window's content: the form to connect, then the conversation.
+/// The window's content: the saved servers and their pages on the left,
+/// the chosen page on the right.
 public struct RootView: View {
-    private let model: ConnectionModel
+    private let workspace: Workspace
 
-    @State private var draft = ConnectionDraft()
+    /// The server being added or changed, while its form is open.
+    @State private var editing: ServerEditing?
+    /// The server the user is asked to confirm deleting.
+    @State private var deleting: ServerProfile?
+    /// What is being typed on each page. Kept apart so that words meant
+    /// for one channel are not sent to another after switching pages.
+    @State private var unsent: [Workspace.Place: String] = [:]
+    /// Something that went wrong outside any connection.
+    @State private var problem: String?
 
-    public init(model: ConnectionModel) {
-        self.model = model
+    @Environment(SettingsModel.self) private var settings
+
+    public init(workspace: Workspace) {
+        self.workspace = workspace
     }
 
     public var body: some View {
-        Group {
-            switch model.phase {
-            case .idle:
-                ConnectView(model: model, notice: nil, draft: $draft)
-            case .disconnected(let reason):
-                ConnectView(model: model, notice: reason, draft: $draft)
-            case .connecting, .registered:
-                SessionView(model: model)
+        let strings = settings.strings
+        NavigationSplitView {
+            Sidebar(workspace: workspace, edit: edit, delete: { deleting = $0 })
+                .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 340)
+        } detail: {
+            detail
+        }
+        .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if let id = workspace.selectedServer, let session = workspace.selectedSession {
+                    if session.isActive {
+                        Button(strings(.disconnect)) { workspace.disconnect(id) }
+                    } else {
+                        Button(strings(.connect)) { workspace.connect(id) }
+                    }
+                }
             }
         }
-        .frame(minWidth: 640, minHeight: 400)
+        .sheet(item: $editing) { request in
+            ServerEditor(
+                draft: request.draft,
+                hasSavedPassword: request.hasSavedPassword,
+                save: save
+            )
+            .environment(settings)
+        }
+        .confirmationDialog(
+            strings.deleteConfirmation(name: deleting?.displayName ?? ""),
+            isPresented: Binding(
+                get: { deleting != nil },
+                set: { shown in
+                    if !shown { deleting = nil }
+                }
+            ),
+            presenting: deleting
+        ) { profile in
+            Button(strings(.delete), role: .destructive) { remove(profile) }
+            Button(strings(.cancel), role: .cancel) {}
+        } message: { _ in
+            Text(strings(.deleteServerNote))
+        }
+        .alert(
+            problem ?? "",
+            isPresented: Binding(
+                get: { problem != nil },
+                set: { shown in
+                    if !shown { problem = nil }
+                }
+            )
+        ) {
+            Button("OK") {}
+        }
+        .task { workspace.start() }
+        .frame(minWidth: 680, minHeight: 420)
+    }
+
+    @ViewBuilder private var detail: some View {
+        let strings = settings.strings
+        if let place = workspace.selection, let session = workspace.sessions[place.server] {
+            BufferView(model: session, buffer: session.selected, input: input(at: place))
+                // A page of its own each time: its scroll position and the
+                // keyboard focus start afresh.
+                .id(place)
+        } else if workspace.servers.profiles.isEmpty {
+            ContentUnavailableView {
+                Label(strings(.noServers), systemImage: "server.rack")
+            } description: {
+                Text(strings(.noServersNote))
+            } actions: {
+                Button(strings(.addServer)) { edit(nil) }
+            }
+        } else {
+            ContentUnavailableView(strings(.chooseServer), systemImage: "sidebar.left")
+        }
+    }
+
+    private func input(at place: Workspace.Place) -> Binding<String> {
+        Binding(
+            get: { unsent[place] ?? "" },
+            set: { unsent[place] = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    private var title: String {
+        guard let profile = workspace.selectedProfile, let session = workspace.selectedSession else {
+            return "Squircle"
+        }
+        let page = session.selected
+        let name = page.kind == .server ? profile.displayName : "\(page.name) (\(profile.displayName))"
+        switch session.phase {
+        case .registered(let nick): return "\(name): \(nick)"
+        case .connecting: return "\(name): \(settings.strings(.connecting))"
+        case .idle, .disconnected: return "\(name): \(settings.strings(.notConnected))"
+        }
+    }
+
+    /// Opens the form for a new server, or for a saved one.
+    private func edit(_ profile: ServerProfile?) {
+        if let profile {
+            editing = ServerEditing(
+                draft: ServerDraft(editing: profile),
+                hasSavedPassword: workspace.servers.hasPassword(profile.id)
+            )
+        } else {
+            editing = ServerEditing(draft: ServerDraft(), hasSavedPassword: false)
+        }
+    }
+
+    /// Saves what the form holds. Returns what went wrong, or `nil` when
+    /// all of it was saved.
+    private func save(_ draft: ServerDraft) -> String? {
+        guard let profile = draft.profile() else { return nil }
+        do {
+            try workspace.save(profile, password: draft.passwordChange)
+            return nil
+        } catch {
+            let reason = String(describing: error)
+            let serverSaved = workspace.servers.profile(profile.id) == profile
+            return serverSaved
+                ? settings.strings.passwordNotSaved(reason: reason)
+                : settings.strings.notSaved(reason: reason)
+        }
+    }
+
+    private func remove(_ profile: ServerProfile) {
+        do {
+            try workspace.remove(profile.id)
+            unsent = unsent.filter { $0.key.server != profile.id }
+        } catch {
+            problem = String(describing: error)
+        }
+    }
+}
+
+/// A form to open: the draft to start from.
+struct ServerEditing: Identifiable {
+    let id = UUID()
+    let draft: ServerDraft
+    let hasSavedPassword: Bool
+}
+
+extension ConnectionModel {
+    /// Whether a connection is open or being opened.
+    var isActive: Bool {
+        switch phase {
+        case .connecting, .registered: true
+        case .idle, .disconnected: false
+        }
     }
 }

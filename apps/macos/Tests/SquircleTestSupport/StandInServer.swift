@@ -3,16 +3,16 @@ import Foundation
 /// A one-connection IRC stand-in on 127.0.0.1. It answers USER with 001,
 /// then sends whatever bytes it was given to say, and stops at QUIT. It
 /// records every line the client sends.
-final class StandInServer: @unchecked Sendable {
-    let port: UInt16
+public final class StandInServer: @unchecked Sendable {
+    public let port: UInt16
     private let listenFd: Int32
     private let lock = NSLock()
     private var received: [String] = []
     private var finished = false
 
-    enum Failure: Error { case socket(String) }
+    public enum Failure: Error { case socket(String) }
 
-    init(welcomeNick: String, afterWelcome: [UInt8] = []) throws {
+    public init(welcomeNick: String, afterWelcome: [UInt8] = []) throws {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.socket("socket: \(errno)") }
         var yes: Int32 = 1
@@ -43,12 +43,12 @@ final class StandInServer: @unchecked Sendable {
         thread.start()
     }
 
-    var lines: [String] {
+    public var lines: [String] {
         lock.lock(); defer { lock.unlock() }
         return received
     }
 
-    var isFinished: Bool {
+    public var isFinished: Bool {
         lock.lock(); defer { lock.unlock() }
         return finished
     }

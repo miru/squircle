@@ -119,7 +119,7 @@ public enum MessageRouter {
     }
 
     /// The text of a `/me` action, or `nil` when `text` is not one.
-    private static func action(_ text: String) -> String? {
+    static func action(_ text: String) -> String? {
         let opening = "\u{1}ACTION "
         guard text.hasPrefix(opening) else { return nil }
         var rest = text.dropFirst(opening.count)

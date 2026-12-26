@@ -106,6 +106,10 @@ scripts/build-macos-app.sh
 open target/Squircle.app
 ```
 
+バックグラウンドで届いたメッセージの通知には、このバンドルが必要です。macOS は通知をアプリの
+バンドルに結び付けているため、`swift run` で起動したアプリは通知を出しません。初回は、通知を
+許可するかどうかを macOS が尋ねます。
+
 バンドルのアプリは、設定（言語、配色、フォント）を `swift run` のものとは別に持つため、
 最初の 1 回は既定値から始まります。保存したサーバーとパスワードは共通です。
 アイコンは Icon Composer のファイル `apps/macos/Icon/AppIcon.icon` です。macOS 27.3 と

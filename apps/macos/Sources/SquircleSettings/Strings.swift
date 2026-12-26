@@ -62,6 +62,12 @@ public enum TextKey: CaseIterable, Sendable {
     case languageEnglish
     case languageJapanese
     case languageNote
+    case notifications
+    case notificationsAll
+    case notificationsMentionsAndPrivate
+    case notificationsOff
+    case notificationsNote
+    case notificationsUnavailable
     case appearance
     case appearanceSystem
     case appearanceLight
@@ -190,6 +196,14 @@ public struct Strings: Equatable, Sendable {
         }
     }
 
+    public func name(of scope: NotificationScope) -> String {
+        switch scope {
+        case .all: self(.notificationsAll)
+        case .mentionsAndPrivate: self(.notificationsMentionsAndPrivate)
+        case .off: self(.notificationsOff)
+        }
+    }
+
     public func name(of choice: LanguageChoice) -> String {
         switch choice {
         case .system: self(.languageSystem)
@@ -262,6 +276,17 @@ public struct Strings: Equatable, Sendable {
         case .languageJapanese: "日本語"
         case .languageNote:
             "The menu bar and other parts drawn by macOS follow the language of macOS."
+        case .notifications: "Notify about"
+        case .notificationsAll: "All messages"
+        case .notificationsMentionsAndPrivate: "Mentions and private messages"
+        case .notificationsOff: "Nothing"
+        case .notificationsNote:
+            "Notifications appear while Squircle is not the frontmost app. "
+                + "Mentions and private messages also play a sound. How they are shown "
+                + "is set in System Settings, under Notifications."
+        case .notificationsUnavailable:
+            "Notifications need the app bundle (Squircle.app). "
+                + "Started with swift run, Squircle cannot send them."
         case .appearance: "Appearance"
         case .appearanceSystem: "Same as macOS"
         case .appearanceLight: "Light"
@@ -350,6 +375,16 @@ public struct Strings: Equatable, Sendable {
         case .languageJapanese: "日本語"
         case .languageNote:
             "メニューバーなど macOS が描く部分は、macOS の言語に従います。"
+        case .notifications: "通知する内容"
+        case .notificationsAll: "すべてのメッセージ"
+        case .notificationsMentionsAndPrivate: "自分宛ての発言と個人メッセージ"
+        case .notificationsOff: "通知しない"
+        case .notificationsNote:
+            "Squircle が最前面にないときに通知します。自分宛ての発言と個人メッセージでは"
+                + "音も鳴らします。表示のしかたは、システム設定の「通知」で変えられます。"
+        case .notificationsUnavailable:
+            "通知にはアプリのバンドル（Squircle.app）が必要です。"
+                + "swift run で起動した Squircle は通知を出せません。"
         case .appearance: "外観"
         case .appearanceSystem: "macOS と同じ"
         case .appearanceLight: "ライト"

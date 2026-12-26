@@ -21,6 +21,7 @@ struct SquircleApp: App {
         Window("Squircle", id: "main") {
             RootView(workspace: workspace)
                 .squircleSettings(settings)
+                .task { AppNotifications.shared.start(workspace: workspace, settings: settings) }
         }
         // Opened from the app menu, or with Command-comma.
         Settings {

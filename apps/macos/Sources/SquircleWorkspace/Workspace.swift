@@ -26,15 +26,17 @@ public final class Workspace {
     public private(set) var sessions: [UUID: ConnectionModel] = [:]
     /// The server whose pages are on screen.
     public private(set) var selectedServer: UUID?
-    /// What was said lately on every page of every server.
-    public let activity = ActivityFeed()
-
     /// How much older than its arrival a message may be and still count
     /// as said now. A bouncer plays back what was said while we were away
     /// when we connect; that is history, and it stays out of `activity`.
     /// The allowance covers clocks that disagree and a short loss of the
     /// connection.
     public static let historyAge: TimeInterval = 120
+    /// What was said lately on every page of every server.
+    public let activity = ActivityFeed()
+    /// Called with everything another person says on any server, and the
+    /// server it was said on.
+    @ObservationIgnored public var onMessage: ((UUID, IncomingMessage) -> Void)?
 
     @ObservationIgnored private let makeSession: @MainActor () -> ConnectionModel
     @ObservationIgnored private let now: @MainActor () -> Date
@@ -225,6 +227,9 @@ public final class Workspace {
             session.setVisible(false)
             session.onUtterance = { [weak self] utterance in
                 self?.note(utterance, on: id)
+            }
+            session.onIncomingMessage = { [weak self] message in
+                self?.onMessage?(id, message)
             }
             sessions[id] = session
         }

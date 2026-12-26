@@ -43,15 +43,28 @@ let package = Package(
         .target(
             name: "SquircleSettings"
         ),
+        // Which messages notify the user while the app is not in front,
+        // what a notification says, and handing it to macOS. Without any
+        // views.
+        .target(
+            name: "SquircleNotifications",
+            dependencies: ["SquircleSession", "SquircleSettings"]
+        ),
         // The views.
         .target(
             name: "SquircleUI",
-            dependencies: ["SquircleServers", "SquircleSession", "SquircleSettings", "SquircleWorkspace"]
+            dependencies: [
+                "SquircleNotifications", "SquircleServers", "SquircleSession", "SquircleSettings",
+                "SquircleWorkspace",
+            ]
         ),
-        // The app itself: only the entry point.
+        // The app itself: the entry point, and tying the modules together.
         .executableTarget(
             name: "Squircle",
-            dependencies: ["SquircleServers", "SquircleSettings", "SquircleUI", "SquircleWorkspace"]
+            dependencies: [
+                "SquircleNotifications", "SquircleServers", "SquircleSession", "SquircleSettings",
+                "SquircleUI", "SquircleWorkspace",
+            ]
         ),
         // Stand-ins that the tests of several modules share.
         .target(
@@ -66,6 +79,10 @@ let package = Package(
         .testTarget(
             name: "SquircleSessionTests",
             dependencies: ["SquircleSession", "SquircleCore", "SquircleTestSupport"]
+        ),
+        .testTarget(
+            name: "SquircleNotificationsTests",
+            dependencies: ["SquircleNotifications", "SquircleSession", "SquircleSettings"]
         ),
         .testTarget(
             name: "SquircleSettingsTests",

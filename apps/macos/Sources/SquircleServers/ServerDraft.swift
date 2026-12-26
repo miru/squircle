@@ -25,6 +25,8 @@ public struct ServerDraft: Equatable, Sendable {
     /// Channels to join once connected, separated by spaces or commas.
     public var channels = ""
     public var connectsAtLaunch = false
+    /// Whether to connect again when the connection is lost.
+    public var reconnects = false
     /// A password typed now. A bouncer such as ZNC expects `user:password`
     /// or `user/network:password`. Left empty, a saved one stays as it is.
     public var password = ""

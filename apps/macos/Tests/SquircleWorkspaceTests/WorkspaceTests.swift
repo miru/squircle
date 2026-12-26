@@ -62,6 +62,8 @@ private func makeWorkspace(
         #expect(settings.nick == "alice")
         #expect(settings.serverPassword == "alice/cafe:sesame")
         #expect(settings.sendEncoding == "ISO-2022-JP")
+        // Unless switched off for the server, a lost connection is taken up again.
+        #expect(settings.reconnect)
         #expect(workspace.sessions[cafe.id]?.phase == .connecting)
         #expect(workspace.sessions[club.id]?.phase == .idle)
 

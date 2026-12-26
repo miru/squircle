@@ -18,6 +18,8 @@ public final class ConnectionModel: IrcConnectionListener {
         case connecting
         /// The server knows us under this nickname.
         case registered(nick: String)
+        /// The connection was lost and will be opened again shortly.
+        case waitingToReconnect(reason: String)
         /// The connection has ended.
         case disconnected(reason: String)
     }
@@ -241,6 +243,9 @@ public final class ConnectionModel: IrcConnectionListener {
                 phase = .registered(nick: given)
             }
             add(.status, "You are now known as \(given)", to: .server)
+        case .connectionLost, .reconnecting:
+            // Not implemented yet.
+            break
         case .disconnected(_, let description):
             connection = nil
             phase = .disconnected(reason: description)

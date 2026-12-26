@@ -119,7 +119,8 @@ public struct RootView: View {
         switch session.phase {
         case .registered(let nick): return "\(name): \(nick)"
         case .connecting: return "\(name): \(settings.strings(.connecting))"
-        case .idle, .disconnected: return "\(name): \(settings.strings(.notConnected))"
+        case .idle, .disconnected, .waitingToReconnect:
+            return "\(name): \(settings.strings(.notConnected))"
         }
     }
 
@@ -172,7 +173,7 @@ extension ConnectionModel {
     /// Whether a connection is open or being opened.
     var isActive: Bool {
         switch phase {
-        case .connecting, .registered: true
+        case .connecting, .registered, .waitingToReconnect: true
         case .idle, .disconnected: false
         }
     }

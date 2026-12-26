@@ -335,6 +335,90 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(texts(model) == ["line 3", "line 4", "line 5"])
     }
 
+    @Test func aLostConnectionWaitsAndIsTakenUpAgain() async {
+        let (model, fake) = connectedModel(joining: ["#rust"])
+        model.onEvent(event: .registered(nick: "alice"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.isJoined == true })
+        #expect(fake.messages == ["JOIN #rust"])
+
+        model.onEvent(event: .connectionLost(
+            reason: .timedOut,
+            description: "the server stopped answering",
+            retryInSeconds: 5
+        ))
+        #expect(await waitUntil(seconds: 3) {
+            model.phase == .waitingToReconnect(reason: "the server stopped answering")
+        })
+        // We are in no channel until the server says so again.
+        #expect(model.buffer(named: "#rust")?.isJoined == false)
+        #expect(texts(model).last
+            == "Connection lost: the server stopped answering. Trying again in 5 seconds.")
+
+        model.onEvent(event: .reconnecting)
+        #expect(await waitUntil(seconds: 3) { model.phase == .connecting })
+        #expect(texts(model).last == "Connecting again")
+
+        model.onEvent(event: .connected)
+        model.onEvent(event: .registered(nick: "alice"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil(seconds: 3) { model.buffer(named: "#rust")?.isJoined == true })
+        #expect(model.phase == .registered(nick: "alice"))
+        // The core goes back into the channels by itself. Asking again
+        // here would join them twice.
+        #expect(fake.messages == ["JOIN #rust"])
+    }
+
+    @Test func aWaitOfOneSecondIsSaidInTheSingular() async {
+        let (model, _) = connectedModel()
+        model.onEvent(event: .connectionLost(
+            reason: .connectFailed,
+            description: "connection refused",
+            retryInSeconds: 1
+        ))
+        #expect(await waitUntil(seconds: 3) {
+            texts(model).last == "Connection lost: connection refused. Trying again in 1 second."
+        })
+    }
+
+    @Test func nothingIsSentWhileWaitingToConnectAgain() async throws {
+        let (model, fake) = await modelInRust()
+        model.select(try #require(model.buffer(named: "#rust")).id)
+        model.onEvent(event: .connectionLost(
+            reason: .connectionLost,
+            description: "the connection broke",
+            retryInSeconds: 10
+        ))
+        #expect(await waitUntil(seconds: 3) {
+            model.phase == .waitingToReconnect(reason: "the connection broke")
+        })
+
+        model.submit("anyone there?")
+        model.submit("/whois bob")
+        #expect(fake.messages.isEmpty)
+        #expect(fake.lines.isEmpty)
+        // Said where it was typed, and the words are not shown as said.
+        let waiting = "Not connected. Squircle is trying to connect again."
+        #expect(Array(texts(model, in: "#rust").suffix(2)) == [waiting, waiting])
+    }
+
+    @Test func leavingWhileWaitingStopsTheAttempts() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: .connectionLost(
+            reason: .closedByServer,
+            description: "the server closed the connection",
+            retryInSeconds: 5
+        ))
+        #expect(await waitUntil(seconds: 3) {
+            model.phase == .waitingToReconnect(reason: "the server closed the connection")
+        })
+
+        model.disconnect()
+        #expect(fake.quits.count == 1)
+        model.onEvent(event: .disconnected(reason: .quit, description: "disconnected"))
+        #expect(await waitUntil(seconds: 3) { model.phase == .disconnected(reason: "disconnected") })
+    }
+
     @Test func disconnectingEndsTheSessionAndAllowsAnother() async {
         let recorder = Recorder()
         let fake = FakeConnection()

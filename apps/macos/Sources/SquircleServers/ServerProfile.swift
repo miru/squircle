@@ -26,6 +26,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     public var channels: [String]
     /// Whether to connect to this server when the app starts.
     public var connectsAtLaunch: Bool
+    /// Whether to connect again when the connection is lost.
+    public var reconnects: Bool
 
     public init(
         id: UUID = UUID(),
@@ -40,7 +42,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         sendEncoding: TextEncodingChoice = .utf8,
         receiveEncoding: TextEncodingChoice = .utf8,
         channels: [String] = [],
-        connectsAtLaunch: Bool = false
+        connectsAtLaunch: Bool = false,
+        reconnects: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -55,6 +58,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         self.receiveEncoding = receiveEncoding
         self.channels = channels
         self.connectsAtLaunch = connectsAtLaunch
+        // Not implemented yet.
+        self.reconnects = false
     }
 
     /// What to call the server in lists: its name, or its address when it
@@ -77,7 +82,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
             serverPassword: password.isEmpty ? nil : password,
             account: nil,
             sendEncoding: sendEncoding.setting,
-            receiveEncoding: receiveEncoding.setting
+            receiveEncoding: receiveEncoding.setting,
+            reconnect: false
         )
     }
 
@@ -107,5 +113,6 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         receiveEncoding = (try? values.decode(TextEncodingChoice.self, forKey: .receiveEncoding)) ?? .utf8
         channels = try values.decodeIfPresent([String].self, forKey: .channels) ?? []
         connectsAtLaunch = try values.decodeIfPresent(Bool.self, forKey: .connectsAtLaunch) ?? false
+        reconnects = false
     }
 }

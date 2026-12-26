@@ -1,0 +1,21 @@
+# Changelog
+
+English | [日本語](changelog_ja.md)
+
+A record of development. Newest entries first.
+
+## 2026-12-26
+
+- Documentation: added an English README (`README.md`), moved the Japanese one to
+  `README_ja.md`, and added this changelog and the hand-over records under `docs/ai/`.
+- Documentation: recorded the verified steps for compiling the generated Swift bindings.
+  Added `AGENTS.md` and `AGENTS-miru.md` to `.gitignore`. (#6)
+- Added `squircle-ffi`: the API for native user interfaces, with Swift bindings generated
+  by UniFFI. (#5)
+- Added `squircle-engine`: runs a session over a connection, with a command handle and an
+  event stream, and a `connect` example. (#4)
+- Added `squircle-client`: registration, capability negotiation and SASL PLAIN, as a state
+  machine without I/O. (#3)
+- Added `squircle-net`: line framing, text encodings and TCP/TLS connections. (#2)
+- Created the workspace and `squircle-proto`: message parsing and building, and case
+  mapping. (#1)

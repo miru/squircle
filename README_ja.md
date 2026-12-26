@@ -1,0 +1,82 @@
+# Squircle
+
+[English](README.md) | 日本語
+
+macOS と Windows のための、軽量で高速な IRC クライアントです。
+
+## 構成
+
+共通の処理を Rust のコアにまとめ、画面は OS ごとのネイティブ UI で作ります。
+macOS は SwiftUI/AppKit、Windows は WinUI 3 を想定しています。
+
+コアは機能ごとに独立したクレートに分けます。依存は下の表の上から下への一方向だけで、
+上のクレートは下のクレートを知りません。そのため、一部を差し替えても他に波及しません。
+
+| クレート | 役割 | 状態 |
+| --- | --- | --- |
+| `squircle-proto` | メッセージの解析と組み立て、名前の大文字小文字の対応。I/O なし、依存なし | 実装済み |
+| `squircle-net` | 行の切り出し、文字コード変換（ISO-2022-JP などを含む）、TCP/TLS 接続 | 実装済み |
+| `squircle-client` | 接続登録、機能の交渉、SASL 認証、チャンネルと参加者の状態管理、再接続の方針。I/O なし | 一部実装済み（接続登録、機能の交渉、SASL 認証まで） |
+| `squircle-engine` | 接続と状態機械をつないで実行し、命令の受け口と出来事の通知を提供 | 実装済み |
+| `squircle-store` | 設定とログの保存 | 予定 |
+| `squircle-ffi` | UI に公開する API。Swift と C# から呼び出す境界（UniFFI でバインディングを生成） | 実装済み（Swift からの利用を macOS で確認済み。C# は未着手） |
+
+```
+crates/   Rust のコア（上の表のクレート）
+apps/     OS ごとのアプリ（予定: apps/macos、apps/windows）
+```
+
+## 開発
+
+Rust 1.85 以降と、C コンパイラ（TLS の暗号ライブラリのビルドに使用）が必要です。
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+Swift のバインディング（`SquircleCore` モジュール）は次の手順で生成します。
+macOS ではライブラリの拡張子が `.dylib` になります。生成の途中で `cargo metadata` が
+動くため、依存クレートが取得済みである必要があります。
+
+```sh
+cargo build -p squircle-ffi
+cargo run -p squircle-ffi --features bindgen --bin uniffi-bindgen -- \
+    generate --language swift --no-format --out-dir target/bindings/swift \
+    target/debug/libsquircle_ffi.dylib
+```
+
+生成されるのは `SquircleCore.swift`、`SquircleCoreFFI.h`、`SquircleCoreFFI.modulemap` の
+3 つです。Swift のプログラムからは、次のようにコンパイルして使えます。
+
+```sh
+swiftc -I target/bindings/swift \
+    -Xcc -fmodule-map-file=target/bindings/swift/SquircleCoreFFI.modulemap \
+    target/bindings/swift/SquircleCore.swift main.swift \
+    target/debug/libsquircle_ffi.a \
+    -o example
+```
+
+- 静的ライブラリ（`.a`）はパスを直接渡します。`-L target/debug -lsquircle_ffi` と書くと、
+  同じ場所にある `.dylib` のほうがリンクされます。
+- フレームワークやライブラリの追加指定は要りません。
+- `IrcConnectionListener` の `onEvent(event:)` はコア側のスレッドから呼ばれます。
+  画面を更新するときはメインスレッドに切り替えてください。
+
+この手順は macOS 27.3（arm64）、Swift 6.4.4、Rust 1.100.1 の組み合わせで確認しました
+（2026-12-26）。Swift から接続を開き、1 行送り、切断するまでを手元の代役サーバーに対して
+実行し、コンパイル時の警告はありませんでした。Xcode のプロジェクトからの利用と、
+実際の IRC サーバーへの接続はまだ確認していません。
+
+実際のサーバーで動作を確かめるには、付属の例を使います。受信した内容が表示され、
+標準入力に打った行がそのまま IRC コマンドとして送られます。
+
+```sh
+cargo run -p squircle-engine --example connect -- irc.libera.chat <ニックネーム> '#チャンネル'
+```
+
+## 記録
+
+- 開発の記録：[changelog_ja.md](changelog_ja.md)
+- 今の状態と設計判断：[docs/ai/STATE.md](docs/ai/STATE.md)、[docs/ai/DECISIONS.md](docs/ai/DECISIONS.md)

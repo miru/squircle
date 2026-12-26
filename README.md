@@ -125,9 +125,12 @@ scripts/build-macos-app.sh
 open target/Squircle.app
 ```
 
-Notifications of messages that arrive while the app is in the background need this
-bundle: macOS ties them to an app bundle, and the app started with `swift run` does not
-send any. The first time, macOS asks whether to allow them.
+Notifications of messages that arrive while the app is in the background, and of
+keywords, need this bundle: macOS ties them to an app bundle, and the app started with
+`swift run` does not send any. The first time, macOS asks whether to allow them. Keywords
+are added in the settings (Command-comma), under General. When somebody else says
+something that contains one of them, the app shows a notification and plays a sound, also
+while it is the frontmost app.
 
 The bundled app keeps its settings (language, colours, font) apart from the ones of
 `swift run`, so they start from the defaults once. Saved servers and passwords are shared.

@@ -25,6 +25,7 @@ final class AppNotifications {
 
         let notifier = MessageNotifier(
             scope: { settings.settings.notifications },
+            keywords: { settings.settings.keywords },
             appIsActive: { NSApplication.shared.isActive },
             serverName: { [weak workspace] in workspace?.servers.profile($0)?.displayName },
             post: { system.post($0) }

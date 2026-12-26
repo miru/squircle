@@ -47,6 +47,23 @@ above it:
 
 You need Rust 1.85 or later and a C compiler (used to build the TLS cryptography library).
 
+Before opening a pull request, run the checks on your own machine and write the result
+into the pull request. One script runs them all: formatting, lints, tests, and generating
+the Swift bindings. It works on Linux and macOS.
+
+```sh
+scripts/check.sh
+```
+
+The project does not use GitHub Actions while the repository is private: the minutes
+GitHub gives private repositories are limited, and they ran out (2026-12-26). The workflow
+file is kept in `.github/workflows/ci.yml` but starts only by hand; it says at its top how
+to bring the automatic runs back once the repository is public. Until then nothing checks
+a pull request except the person who opens it. The script does not build or test the macOS
+app; do that on a Mac as described below.
+
+The single steps, if you want only one of them:
+
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

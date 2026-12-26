@@ -1,9 +1,22 @@
 name: CI
 
+# Switched off while the repository is private (2026-12-26, the user's decision):
+# GitHub Actions minutes for private repositories are limited, and they ran out.
+# Until then, run scripts/check.sh on your own machine before opening a pull
+# request and write the result into the pull request.
+#
+# This workflow now starts only when someone starts it by hand from the
+# Actions tab. Do not start it while the repository is private.
+#
+# Once the repository is public, bring the automatic runs back by replacing
+# the `on:` block below with:
+#
+#   on:
+#     push:
+#       branches: [main]
+#     pull_request:
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,16 +38,5 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Lint
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test
-        run: cargo test --workspace --locked
-      - name: Generate Swift bindings
-        run: |
-          cargo build -p squircle-ffi --locked
-          cargo run -p squircle-ffi --features bindgen --bin uniffi-bindgen --locked -- \
-            generate --language swift --no-format --out-dir target/bindings/swift \
-            target/debug/libsquircle_ffi.so
-          test -s target/bindings/swift/SquircleCore.swift
+      - name: Format, lint, test, generate Swift bindings
+        run: scripts/check.sh

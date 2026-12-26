@@ -30,6 +30,7 @@ public final class ConnectionModel: IrcConnectionListener {
     ]
     /// The page being read. What the user types is said there.
     public private(set) var selectedID: BufferID = .server
+    public private(set) var isVisible = true
 
     @ObservationIgnored private let open: ConnectionOpener
     @ObservationIgnored private let linesKeptPerBuffer: Int
@@ -87,6 +88,12 @@ public final class ConnectionModel: IrcConnectionListener {
         buffers[slot].unread = 0
     }
 
+    public var unread: Int { 0 }
+
+    public func setVisible(_ visible: Bool) {}
+
+    public func report(_ problem: String) {}
+
     /// Shows the page of a channel or person, making it if need be.
     public func openConversation(with name: String) {
         let cleaned = name.trimmed
@@ -96,11 +103,11 @@ public final class ConnectionModel: IrcConnectionListener {
 
     /// Opens a connection. `channel` is joined once the server welcomes us.
     /// Does nothing while a connection is already open.
-    public func connect(settings: ConnectionSettings, joining channel: String?) {
+    public func connect(settings: ConnectionSettings, joining channels: [String] = []) {
         guard connection == nil else { return }
         phase = .connecting
         nick = settings.nick
-        channelToJoin = channel
+        channelToJoin = channels.first
         channelToShow = nil
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)

@@ -14,7 +14,7 @@ public enum TextEncodingChoice: String, CaseIterable, Identifiable, Sendable, Co
     public var name: String { rawValue }
 
     /// What to tell the core: nothing for UTF-8, which is its own choice.
-    var setting: String? {
+    public var setting: String? {
         self == .utf8 ? nil : rawValue
     }
 }

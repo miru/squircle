@@ -6,9 +6,8 @@ import PackageDescription
 let package = Package(
     name: "Squircle",
     platforms: [.macOS(.v14)],
-    products: [
-        .executable(name: "Squircle", targets: ["Squircle"]),
-    ],
+    // The views and the app are left out of this commit: they still use
+    // what the tests in it replace. The next commit brings them back.
     targets: [
         // The Rust core as a static library with its C header. Generated.
         .binaryTarget(
@@ -20,10 +19,22 @@ let package = Package(
             name: "SquircleCore",
             dependencies: ["SquircleCoreFFI"]
         ),
+        // The servers the user has saved, and where their passwords are
+        // kept. Without any views.
+        .target(
+            name: "SquircleServers",
+            dependencies: ["SquircleCore"]
+        ),
         // What a connection shows and accepts, without any views.
         .target(
             name: "SquircleSession",
             dependencies: ["SquircleCore"]
+        ),
+        // The saved servers together with a connection for each of them.
+        // Without any views.
+        .target(
+            name: "SquircleWorkspace",
+            dependencies: ["SquircleCore", "SquircleServers", "SquircleSession"]
         ),
         // What the user chose for the whole app (language, colours, font),
         // the app's texts in each language, and keeping the choices.
@@ -31,23 +42,30 @@ let package = Package(
         .target(
             name: "SquircleSettings"
         ),
-        // The views.
+        // Stand-ins that the tests of several modules share.
         .target(
-            name: "SquircleUI",
-            dependencies: ["SquircleSession", "SquircleSettings"]
+            name: "SquircleTestSupport",
+            dependencies: ["SquircleCore", "SquircleSession"],
+            path: "Tests/SquircleTestSupport"
         ),
-        // The app itself: only the entry point.
-        .executableTarget(
-            name: "Squircle",
-            dependencies: ["SquircleSettings", "SquircleUI"]
+        .testTarget(
+            name: "SquircleServersTests",
+            dependencies: ["SquircleServers", "SquircleCore"]
         ),
         .testTarget(
             name: "SquircleSessionTests",
-            dependencies: ["SquircleSession", "SquircleCore"]
+            dependencies: ["SquircleSession", "SquircleCore", "SquircleTestSupport"]
         ),
         .testTarget(
             name: "SquircleSettingsTests",
             dependencies: ["SquircleSettings"]
+        ),
+        .testTarget(
+            name: "SquircleWorkspaceTests",
+            dependencies: [
+                "SquircleWorkspace", "SquircleServers", "SquircleSession", "SquircleCore",
+                "SquircleTestSupport",
+            ]
         ),
     ]
 )

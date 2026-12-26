@@ -1,0 +1,216 @@
+import Foundation
+import SquircleCore
+import SquircleServers
+import SquircleSession
+import SquircleTestSupport
+import SquircleWorkspace
+import Testing
+
+/// A workspace whose connections go nowhere, with what they were asked.
+@MainActor
+private func makeWorkspace(
+    _ profiles: [ServerProfile],
+    passwords: [UUID: String] = [:],
+    vault: MemoryVault = MemoryVault()
+) throws -> (Workspace, Recorder) {
+    let list = ServerList(storage: MemoryServerStorage(), vault: vault)
+    for profile in profiles {
+        try list.save(profile, password: passwords[profile.id].map { .set($0) } ?? .keep)
+    }
+    let recorder = Recorder()
+    let workspace = Workspace(servers: list, makeSession: {
+        ConnectionModel(open: { settings, _ in
+            recorder.opened.append(settings)
+            let connection = FakeConnection()
+            recorder.connections.append(connection)
+            return connection
+        })
+    })
+    return (workspace, recorder)
+}
+
+@Suite @MainActor struct WorkspaceTests {
+    private let cafe = ServerProfile(
+        name: "Cafe",
+        host: "irc.example.net",
+        port: 6667,
+        useTls: false,
+        nick: "alice",
+        sendEncoding: .iso2022jp,
+        receiveEncoding: .iso2022jp,
+        channels: ["#rust", "#swift"],
+        connectsAtLaunch: true
+    )
+    private let club = ServerProfile(name: "Club", host: "irc.example.org", nick: "alicia")
+
+    @Test func everySavedServerHasAConnectionThatIsNotOpenYet() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club])
+        #expect(Set(workspace.sessions.keys) == [cafe.id, club.id])
+        #expect(workspace.sessions[cafe.id]?.phase == .idle)
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.selection == nil)
+    }
+
+    @Test func connectingUsesTheSavedServerAndItsPassword() async throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "alice/cafe:sesame"])
+        workspace.connect(cafe.id)
+
+        #expect(recorder.opened.count == 1)
+        let settings = try #require(recorder.opened.first)
+        #expect(settings.host == "irc.example.net")
+        #expect(settings.port == 6667)
+        #expect(settings.nick == "alice")
+        #expect(settings.serverPassword == "alice/cafe:sesame")
+        #expect(settings.sendEncoding == "ISO-2022-JP")
+        #expect(workspace.sessions[cafe.id]?.phase == .connecting)
+        #expect(workspace.sessions[club.id]?.phase == .idle)
+
+        // Its channels are joined once the server welcomes us.
+        workspace.sessions[cafe.id]?.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil(seconds: 3) { recorder.connections.first?.messages.count == 2 })
+        #expect(recorder.connections.first?.messages == ["JOIN #rust", "JOIN #swift"])
+    }
+
+    @Test func severalServersCanBeConnectedAtTheSameTime() async throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club])
+        workspace.connect(cafe.id)
+        workspace.connect(club.id)
+        // Asking again while connected opens nothing new.
+        workspace.connect(cafe.id)
+        #expect(recorder.opened.map(\.host) == ["irc.example.net", "irc.example.org"])
+
+        workspace.sessions[cafe.id]?.onEvent(event: .registered(nick: "alice"))
+        workspace.sessions[club.id]?.onEvent(event: .registered(nick: "alicia"))
+        #expect(await waitUntil(seconds: 3) {
+            workspace.sessions[cafe.id]?.phase == .registered(nick: "alice")
+                && workspace.sessions[club.id]?.phase == .registered(nick: "alicia")
+        })
+
+        // Ending one leaves the other alone.
+        workspace.disconnect(cafe.id)
+        #expect(recorder.connections[0].quits.count == 1)
+        #expect(recorder.connections[1].quits.isEmpty)
+    }
+
+    @Test func startingConnectsOnlyTheServersMarkedForItAndOnlyOnce() throws {
+        let (workspace, recorder) = try makeWorkspace([club, cafe])
+        workspace.start()
+        #expect(recorder.opened.map(\.host) == ["irc.example.net"])
+        // The first server in the list is the one shown.
+        #expect(workspace.selection == Workspace.Place(server: club.id))
+        #expect(workspace.selectedProfile == club)
+
+        workspace.start()
+        #expect(recorder.opened.count == 1)
+    }
+
+    @Test func whatIsSaidOnAServerNotOnScreenCountsAsUnread() async throws {
+        let (workspace, _) = try makeWorkspace([cafe, club])
+        let cafeSession = try #require(workspace.sessions[cafe.id])
+        workspace.connect(cafe.id)
+        workspace.select(Workspace.Place(server: cafe.id))
+        cafeSession.onEvent(event: .registered(nick: "alice"))
+        cafeSession.onEvent(event: .channelJoined(channel: "#rust"))
+        #expect(await waitUntil(seconds: 3) { cafeSession.selected.name == "#rust" })
+        #expect(workspace.selection == Workspace.Place(server: cafe.id, buffer: BufferID(name: "#rust")))
+
+        // Read as it arrives while its page is on screen.
+        cafeSession.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "hello"))
+        #expect(await waitUntil(seconds: 3) { cafeSession.buffer(named: "#rust")?.lines.last?.text == "<bob> hello" })
+        #expect(cafeSession.unread == 0)
+
+        workspace.select(Workspace.Place(server: club.id))
+        #expect(workspace.selectedSession === workspace.sessions[club.id])
+        cafeSession.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "still there?"))
+        #expect(await waitUntil(seconds: 3) { cafeSession.unread == 1 })
+
+        workspace.select(Workspace.Place(server: cafe.id, buffer: BufferID(name: "#rust")))
+        #expect(cafeSession.unread == 0)
+    }
+
+    @Test func aPasswordThatCannotBeReadIsReportedAndNothingIsOpened() throws {
+        let vault = MemoryVault()
+        let (workspace, recorder) = try makeWorkspace([cafe], vault: vault)
+        vault.fail(with: VaultError(status: -25308))
+
+        workspace.connect(cafe.id)
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.sessions[cafe.id]?.phase == .idle)
+        #expect(workspace.sessions[cafe.id]?.buffers.first?.lines.last?.kind == .error)
+    }
+
+    @Test func aNewServerIsShownAndAChangedOneKeepsItsConnection() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe])
+        workspace.start()
+        let before = try #require(workspace.sessions[cafe.id])
+
+        try workspace.save(club, password: .set("mellon"))
+        #expect(workspace.servers.profiles == [cafe, club])
+        #expect(workspace.selection == Workspace.Place(server: club.id))
+        #expect(try workspace.servers.password(for: club.id) == "mellon")
+
+        var renamed = cafe
+        renamed.name = "Coffee"
+        try workspace.save(renamed)
+        #expect(workspace.sessions[cafe.id] === before)
+        #expect(recorder.connections.first?.quits.isEmpty == true)
+        // Changing another server does not move what is on screen.
+        #expect(workspace.selection == Workspace.Place(server: club.id))
+    }
+
+    @Test func removingAServerDisconnectsItAndShowsAnother() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "sesame"])
+        workspace.start()
+        workspace.select(Workspace.Place(server: cafe.id))
+
+        try workspace.remove(cafe.id)
+        #expect(recorder.connections.first?.quits.count == 1)
+        #expect(workspace.sessions[cafe.id] == nil)
+        #expect(workspace.servers.profiles == [club])
+        #expect(try workspace.servers.password(for: cafe.id) == nil)
+        #expect(workspace.selection == Workspace.Place(server: club.id))
+
+        try workspace.remove(club.id)
+        #expect(workspace.selection == nil)
+        #expect(workspace.sessions.isEmpty)
+    }
+}
+
+/// Japanese on a server that uses ISO-2022-JP, through everything between
+/// a saved server and the real core. Nothing leaves this machine.
+@Test @MainActor
+func japaneseIsReadAndSentInTheEncodingSavedForTheServer() async throws {
+    // "こんにちは" in ISO-2022-JP.
+    let hello = "\u{1B}$B$3$s$K$A$O\u{1B}(B"
+    let server = try StandInServer(
+        welcomeNick: "alice",
+        afterWelcome: Array(":bob!b@example.net PRIVMSG #cafe :\(hello)\r\n".utf8)
+    )
+    var draft = ServerDraft()
+    draft.host = "127.0.0.1"
+    draft.port = String(server.port)
+    draft.useTls = false
+    draft.nick = "alice"
+    draft.sendEncoding = .iso2022jp
+    let profile = try #require(draft.profile())
+
+    let list = ServerList(storage: MemoryServerStorage(), vault: MemoryVault())
+    let workspace = Workspace(servers: list)
+    try workspace.save(profile)
+    workspace.connect(profile.id)
+    let session = try #require(workspace.sessions[profile.id])
+
+    #expect(await waitUntil { session.buffer(named: "#cafe")?.lines.last?.text == "<bob> こんにちは" })
+
+    session.openConversation(with: "#cafe")
+    // With the wave dash as a Mac types it (U+301C).
+    session.submit("こんにちは\u{301C}")
+    workspace.disconnect(profile.id)
+    #expect(await waitUntil { server.isFinished })
+
+    // The same greeting, then JIS row 1 cell 33, then back to ASCII. No
+    // `:` before it: the core writes one only when the text needs it, and
+    // one word does not.
+    #expect(server.lines.contains("PRIVMSG #cafe \u{1B}$B$3$s$K$A$O!A\u{1B}(B"))
+    #expect(session.buffer(named: "#cafe")?.lines.last?.text == "<alice> こんにちは\u{301C}")
+}

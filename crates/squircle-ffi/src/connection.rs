@@ -181,7 +181,8 @@ mod tests {
             realname: String::new(),
             server_password: None,
             account: None,
-            legacy_encoding: None,
+            send_encoding: None,
+            receive_encoding: None,
         }
     }
 

@@ -1,0 +1,10 @@
+[package]
+name = "squircle-proto"
+description = "IRC wire format for Squircle: message parsing, encoding and case mapping. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

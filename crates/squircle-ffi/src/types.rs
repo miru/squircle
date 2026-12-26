@@ -27,9 +27,22 @@ pub struct ConnectionSettings {
     /// Account credentials. When set, logging in is mandatory: the
     /// connection ends if the server cannot or will not log us in.
     pub account: Option<Account>,
-    /// The name of a legacy text encoding, such as `ISO-2022-JP`, for
+    /// The name of the text encoding to send in, such as `ISO-2022-JP`, for
     /// networks that do not use UTF-8. Leave empty for UTF-8.
-    pub legacy_encoding: Option<String>,
+    pub send_encoding: Option<String>,
+    /// The name of the text encoding in which to read received lines that
+    /// are not UTF-8, such as `ISO-2022-JP`. Lines that are valid UTF-8 are
+    /// always read as UTF-8. Leave empty for UTF-8, which reads the rest as
+    /// Windows-1252. This does not follow `send_encoding`.
+    pub receive_encoding: Option<String>,
+}
+
+/// The name of an encoding as given in the settings; UTF-8 when left empty.
+fn encoding_label(setting: Option<&str>) -> &str {
+    match setting.map(str::trim) {
+        None | Some("") => "utf-8",
+        Some(label) => label,
+    }
 }
 
 /// An account name and its password.
@@ -60,11 +73,15 @@ impl ConnectionSettings {
         if self.nick.trim().is_empty() {
             return Err("the nickname is empty".to_owned());
         }
-        let encoding = match self.legacy_encoding.as_deref().map(str::trim) {
-            None | Some("") => TextEncoding::utf8(),
-            Some(label) => TextEncoding::legacy(label)
-                .ok_or_else(|| format!("unknown or unsupported text encoding: {label}"))?,
-        };
+        let sending = encoding_label(self.send_encoding.as_deref());
+        let reading = encoding_label(self.receive_encoding.as_deref());
+        for label in [sending, reading] {
+            if TextEncoding::legacy(label).is_none() {
+                return Err(format!("unknown or unsupported text encoding: {label}"));
+            }
+        }
+        let encoding = TextEncoding::sending_and_reading(sending, reading)
+            .ok_or_else(|| format!("unusable text encodings: {sending}, {reading}"))?;
 
         let mut options = ConnectOptions::tls(self.host.trim());
         options.port = self.port;
@@ -340,7 +357,8 @@ mod tests {
             realname: String::new(),
             server_password: None,
             account: None,
-            legacy_encoding: None,
+            send_encoding: None,
+            receive_encoding: None,
         }
     }
 
@@ -431,7 +449,8 @@ mod tests {
                 name: "alice".into(),
                 password: "sesame".into(),
             }),
-            legacy_encoding: Some("iso-2022-jp".into()),
+            send_encoding: Some(" ISO-2022-JP ".into()),
+            receive_encoding: Some("shift_jis".into()),
             ..settings()
         }
         .into_parts()
@@ -440,6 +459,7 @@ mod tests {
         assert_eq!(options.security, Security::Plaintext);
         assert_eq!(options.port, 6667);
         assert_eq!(options.encoding.outgoing_name(), "ISO-2022-JP");
+        assert_eq!(options.encoding.fallback_name(), "Shift_JIS");
         assert_eq!(config.alt_nicks, ["alice2"]);
         assert_eq!(config.username, "al");
         assert_eq!(config.realname, "Alice Liddell");
@@ -461,11 +481,40 @@ mod tests {
         };
         assert!(no_nick.into_parts().is_err());
 
-        let bad_encoding = ConnectionSettings {
-            legacy_encoding: Some("klingon".into()),
+        let bad_sending = ConnectionSettings {
+            send_encoding: Some("klingon".into()),
             ..settings()
         };
-        assert!(bad_encoding.into_parts().unwrap_err().contains("klingon"));
+        assert!(bad_sending.into_parts().unwrap_err().contains("klingon"));
+
+        let bad_reading = ConnectionSettings {
+            send_encoding: Some("iso-2022-jp".into()),
+            receive_encoding: Some("vulcan".into()),
+            ..settings()
+        };
+        assert!(bad_reading.into_parts().unwrap_err().contains("vulcan"));
+    }
+
+    #[test]
+    fn encodings_left_empty_mean_utf8() {
+        let (options, _) = settings().into_parts().unwrap();
+        assert_eq!(options.encoding, TextEncoding::utf8());
+
+        let blank = ConnectionSettings {
+            send_encoding: Some("  ".into()),
+            receive_encoding: Some(String::new()),
+            ..settings()
+        };
+        assert_eq!(blank.into_parts().unwrap().0.encoding, TextEncoding::utf8());
+
+        // Each is on its own: reading ISO-2022-JP while sending UTF-8.
+        let reading = ConnectionSettings {
+            receive_encoding: Some("iso-2022-jp".into()),
+            ..settings()
+        };
+        let encoding = reading.into_parts().unwrap().0.encoding;
+        assert_eq!(encoding.outgoing_name(), "UTF-8");
+        assert_eq!(encoding.fallback_name(), "ISO-2022-JP");
     }
 
     #[test]

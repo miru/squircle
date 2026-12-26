@@ -188,9 +188,16 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.error, "The server reported an error: \(text)", to: .server)
         case .unusableLine(let description):
             add(.error, "A line from the server could not be used: \(description)", to: .server)
-        case .sendFailed(_, let description):
+        case .sendFailed(let message, let description):
             // The message itself is not shown: it can carry a password.
-            add(.error, "Could not send: \(description)", to: .server)
+            // Words meant for a page are reported there, where they were
+            // already shown as said; anything else on the server's page.
+            let spoken = ["PRIVMSG", "NOTICE"].contains(message.command.uppercased())
+            if spoken, let target = message.params.first, let page = buffer(named: target) {
+                add(.error, "The last message could not be sent: \(description)", to: page.id)
+            } else {
+                add(.error, "Could not send: \(description)", to: .server)
+            }
         case .channelJoined(let channel):
             let slot = ensureBuffer(named: channel)
             buffers[slot].isJoined = true

@@ -24,7 +24,8 @@ import Testing
         #expect(settings.altNicks.isEmpty)
         #expect(settings.serverPassword == nil)
         #expect(settings.account == nil)
-        #expect(settings.legacyEncoding == nil)
+        #expect(settings.sendEncoding == nil)
+        #expect(settings.receiveEncoding == nil)
         #expect(draft.channelToJoin == "#rust")
     }
 
@@ -59,6 +60,43 @@ import Testing
         draft.serverPassword = " alice/libera:pass word "
         let settings = try #require(draft.settings())
         #expect(settings.serverPassword == " alice/libera:pass word ")
+    }
+
+    @Test func theEncodingsArePassedOnByName() throws {
+        var draft = ConnectionDraft()
+        draft.host = "irc.example.net"
+        draft.nick = "alice"
+        #expect(draft.sendEncoding == .utf8)
+        #expect(draft.receiveEncoding == .utf8)
+
+        draft.sendEncoding = .iso2022jp
+        draft.receiveEncoding = .shiftJis
+        let settings = try #require(draft.settings())
+        #expect(settings.sendEncoding == "ISO-2022-JP")
+        #expect(settings.receiveEncoding == "Shift_JIS")
+
+        // UTF-8 is the core's own choice when nothing is named.
+        draft.sendEncoding = .utf8
+        draft.receiveEncoding = .eucJp
+        #expect(draft.settings()?.sendEncoding == nil)
+        #expect(draft.settings()?.receiveEncoding == "EUC-JP")
+    }
+
+    @Test func choosingHowToSendAlsoChoosesHowToReadUntilTheyAreSetApart() {
+        var draft = ConnectionDraft()
+        draft.sendEncoding = .iso2022jp
+        #expect(draft.receiveEncoding == .iso2022jp)
+        draft.sendEncoding = .utf8
+        #expect(draft.receiveEncoding == .utf8)
+
+        // Once they differ, each keeps what was chosen for it.
+        draft.receiveEncoding = .iso2022jp
+        draft.sendEncoding = .shiftJis
+        #expect(draft.receiveEncoding == .iso2022jp)
+    }
+
+    @Test func everyEncodingOfferedHasAName() {
+        #expect(TextEncodingChoice.allCases.map(\.name) == ["UTF-8", "ISO-2022-JP", "Shift_JIS", "EUC-JP"])
     }
 
     @Test func anEmptyChannelMeansJoinNothing() {

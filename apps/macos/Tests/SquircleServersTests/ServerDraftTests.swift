@@ -118,6 +118,16 @@ import Testing
         #expect(first.id != second.id)
     }
 
+    @Test func savingTwiceFromOneFormIsTheSameServer() throws {
+        // When saving fails half way and the user tries again, the second
+        // try must not add the server a second time.
+        var draft = filled()
+        let first = try #require(draft.profile())
+        draft.realname = "Alice"
+        let second = try #require(draft.profile())
+        #expect(first.id == second.id)
+    }
+
     @Test func thePasswordIsLeftAloneUnlessOneIsTypedOrRemoved() {
         var draft = filled()
         #expect(draft.passwordChange == .keep)

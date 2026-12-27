@@ -6,6 +6,15 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- The macOS app lists who is in the channel you are reading, in a pane to the right of
+  the conversation. People of the highest rank come first, each with the symbol of their
+  rank (such as `@` or `+`), and the title shows how many there are. The list follows
+  joins, parts, quits, kicks, and changes of nickname and of rank. Your own nickname is in
+  bold. Drag the pane's left edge to change its width; the button with two people in the
+  toolbar hides and shows it. The list is empty while you are not connected. Clicking a
+  name does nothing yet.
+- For that, the core's event for a change of members now carries the whole list, in the
+  order to show it, and reaches the app (`ConnectionEvent::MembersChanged`).
 - The checks now audit the dependencies, at the user's request. `scripts/check.sh` runs
   `cargo audit` and `cargo deny check` after the other steps: a known vulnerability in a
   crate, a license that `deny.toml` does not list, or a crate from anywhere but crates.io

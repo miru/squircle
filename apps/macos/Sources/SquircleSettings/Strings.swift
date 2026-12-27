@@ -54,6 +54,11 @@ public enum TextKey: CaseIterable, Sendable {
     case otherChannelsClear
     case otherChannelsShow
     case otherChannelsHide
+    // The list of who is in a channel
+    case members
+    case membersShow
+    case membersHide
+    case membersNotJoined
     // Settings.
     case settingsGeneral
     case settingsAppearance
@@ -272,6 +277,10 @@ public struct Strings: Equatable, Sendable {
         case .otherChannelsClear: "Clear"
         case .otherChannelsShow: "Show what is said in other channels"
         case .otherChannelsHide: "Hide"
+        case .members: "Users"
+        case .membersShow: "Show who is in the channel"
+        case .membersHide: "Hide who is in the channel"
+        case .membersNotJoined: "You are not in this channel."
         case .settingsGeneral: "General"
         case .settingsAppearance: "Appearance"
         case .language: "Language"
@@ -378,6 +387,10 @@ public struct Strings: Equatable, Sendable {
         case .otherChannelsClear: "消去"
         case .otherChannelsShow: "ほかのチャンネルの発言を表示"
         case .otherChannelsHide: "隠す"
+        case .members: "ユーザー"
+        case .membersShow: "チャンネルにいるユーザーを表示"
+        case .membersHide: "チャンネルにいるユーザーを隠す"
+        case .membersNotJoined: "このチャンネルには入っていません。"
         case .settingsGeneral: "一般"
         case .settingsAppearance: "表示"
         case .language: "言語"

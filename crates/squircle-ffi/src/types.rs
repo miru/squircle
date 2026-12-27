@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use squircle_client::{AuthFailure, Config, Event, SaslPlain};
+use squircle_client::{AuthFailure, Config, Event, Member, SaslPlain};
 use squircle_engine::{Disconnect, EngineEvent, Policy, Reconnect};
 use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
 use squircle_proto::{Message, Source, Tag};
@@ -267,6 +267,16 @@ pub enum ConnectionEvent {
         /// The topic now. Absent when there is none.
         topic: Option<String>,
     },
+    /// The people in a channel we are in, or their ranks, changed. First
+    /// reported once the server has listed everyone after we joined.
+    MembersChanged {
+        /// The channel's name.
+        channel: String,
+        /// Everyone in the channel now, in the order to show them: those
+        /// of the highest rank first, and in alphabetical order of
+        /// nickname within a rank.
+        members: Vec<ChannelMember>,
+    },
     /// Our own nickname changed after registration.
     NickChanged {
         /// Our new nickname.
@@ -336,12 +346,31 @@ impl From<&Disconnect> for DisconnectReason {
     }
 }
 
+/// Someone in a channel.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelMember {
+    /// The nickname, as the server last wrote it.
+    pub nick: String,
+    /// The rank symbols this person holds in the channel, highest first:
+    /// `"@"` for an operator, `"@+"` for an operator who also has voice,
+    /// and an empty string for nobody in particular.
+    pub prefixes: String,
+}
+
+impl From<Member> for ChannelMember {
+    fn from(member: Member) -> Self {
+        Self {
+            nick: member.nick().to_owned(),
+            prefixes: member.prefixes().to_owned(),
+        }
+    }
+}
+
 impl ConnectionEvent {
     /// Turns an engine event into the event the user interface sees.
     ///
-    /// Gives `None` for the events that are not part of this API yet:
-    /// changes to who is in a channel. The messages behind them still
-    /// arrive as [`ConnectionEvent::Received`].
+    /// Gives `None` for an event that is not part of this API. There is
+    /// none at present.
     pub(crate) fn from_engine(event: EngineEvent) -> Option<Self> {
         Some(match event {
             EngineEvent::Connected => Self::Connected,
@@ -392,7 +421,10 @@ impl ConnectionEvent {
             Event::Left { channel } => Self::ChannelLeft { channel },
             Event::TopicChanged { channel, topic } => Self::TopicChanged { channel, topic },
             Event::NickChanged { nick } => Self::NickChanged { nick },
-            Event::MembersChanged { .. } => return None,
+            Event::MembersChanged { channel, members } => Self::MembersChanged {
+                channel,
+                members: members.into_iter().map(Into::into).collect(),
+            },
         })
     }
 }
@@ -510,12 +542,24 @@ mod tests {
             })
         );
 
-        // Who is in a channel is not part of this API yet.
         assert_eq!(
             convert(Event::MembersChanged {
-                channel: "#rust".into()
+                channel: "#rust".into(),
+                members: vec![Member::new("bob", "@+"), Member::new("alice", "")],
             }),
-            None
+            Some(ConnectionEvent::MembersChanged {
+                channel: "#rust".into(),
+                members: vec![
+                    ChannelMember {
+                        nick: "bob".into(),
+                        prefixes: "@+".into()
+                    },
+                    ChannelMember {
+                        nick: "alice".into(),
+                        prefixes: String::new()
+                    },
+                ],
+            })
         );
     }
 

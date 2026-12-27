@@ -51,6 +51,20 @@ struct MemberPane: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(colors.secondaryText)
             Spacer(minLength: 0)
+            let operators = buffer.members.count(where: \.isOperator)
+            if operators > 0 {
+                // How many run the channel, with the mark they carry below.
+                HStack(spacing: 3) {
+                    RankBadge(symbol: "@", filled: true, size: 11, colors: colors)
+                    Text(String(operators))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(colors.secondaryText)
+                }
+                .help(settings.strings.operators(count: operators))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(settings.strings.operators(count: operators))
+            }
             if !buffer.members.isEmpty {
                 Text(String(buffer.members.count))
                     .font(.caption)
@@ -82,7 +96,9 @@ struct MemberPane: View {
                         MemberRow(
                             member: member,
                             isOwn: ownNick.map(member.isKnown(as:)) ?? false,
+                            rankName: settings.strings.rankName(member.rank),
                             font: chosen.chatSwiftUIFont,
+                            fontSize: chosen.chatFontSize,
                             colors: colors
                         )
                     }
@@ -135,21 +151,23 @@ struct MemberPane: View {
     }
 }
 
-/// One person: the symbol of their rank in a column of its own, so that
+/// One person: the mark of their rank in a column of its own, so that
 /// the nicknames line up, then the nickname.
 private struct MemberRow: View {
     let member: Member
     /// Whether this is us.
     let isOwn: Bool
+    /// What the rank is called, when it has a name.
+    let rankName: String?
     let font: Font
+    let fontSize: Double
     let colors: ThemeColors
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(member.rank)
-                .font(font.weight(.semibold))
-                .foregroundStyle(colors.accent ?? Color.accentColor)
-                .frame(width: 12, alignment: .center)
+        HStack(alignment: .center, spacing: 5) {
+            RankBadge(
+                symbol: member.rank, filled: member.isOperator, size: fontSize, colors: colors
+            )
             Text(member.nick)
                 .font(isOwn ? font.weight(.semibold) : font)
                 .foregroundStyle(colors.text)
@@ -157,8 +175,50 @@ private struct MemberRow: View {
                 .truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // The whole of a nickname that is cut short, and every rank held.
-        .help(member.prefixes + member.nick)
-        .accessibilityElement(children: .combine)
+        // The whole of a nickname that is cut short, and what the mark
+        // beside it means.
+        .help(explanation)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(explanation)
+    }
+
+    private var explanation: String {
+        rankName.map { "\(member.nick): \($0)" } ?? member.prefixes + member.nick
+    }
+}
+
+/// The mark of a rank. Those who run the channel get the symbol on a
+/// filled shape, the other ranks the symbol alone, and those without a
+/// rank an empty space of the same width: who is an operator shows by
+/// shape and symbol, not by colour alone.
+private struct RankBadge: View {
+    /// The rank's symbol, such as `@`. Empty for no rank.
+    let symbol: String
+    /// Whether this is the mark of those who run the channel.
+    let filled: Bool
+    /// The size of the text beside it.
+    let size: Double
+    let colors: ThemeColors
+
+    var body: some View {
+        let side = (size * 1.25).rounded()
+        let accent = colors.accent ?? Color.accentColor
+        Text(symbol)
+            .font(.system(size: size * 0.85, weight: .bold, design: .rounded))
+            .foregroundStyle(filled ? onAccent : accent)
+            .frame(width: side, height: side)
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: side * 0.3, style: .continuous)
+                        .fill(accent)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// The colour of a symbol that stands on the accent colour: the
+    /// page's own background.
+    private var onAccent: Color {
+        colors.background ?? Color(nsColor: .windowBackgroundColor)
     }
 }

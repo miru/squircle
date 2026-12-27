@@ -135,6 +135,32 @@ public struct Strings: Equatable, Sendable {
         }
     }
 
+    /// The name of the rank a symbol beside a nickname stands for, or
+    /// `nil` for no symbol and for one that only some server knows.
+    public func rankName(_ symbol: String) -> String? {
+        switch (symbol, language) {
+        case ("~", .english): "Owner"
+        case ("~", .japanese): "オーナー"
+        case ("&", .english): "Administrator"
+        case ("&", .japanese): "管理者"
+        case ("@", .english): "Operator"
+        case ("@", .japanese): "オペレーター（なると）"
+        case ("%", .english): "Half operator"
+        case ("%", .japanese): "ハーフオペレーター"
+        case ("+", .english): "Voice"
+        case ("+", .japanese): "発言権"
+        default: nil
+        }
+    }
+
+    /// How many of the people in a channel run it.
+    public func operators(count: Int) -> String {
+        switch language {
+        case .english: count == 1 ? "1 operator" : "\(count) operators"
+        case .japanese: "オペレーター（なると）\(count) 人"
+        }
+    }
+
     /// Asks whether to delete a saved server.
     public func deleteConfirmation(name: String) -> String {
         switch language {

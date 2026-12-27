@@ -6,6 +6,10 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- In the list of users, those who run the channel now stand out: the symbol of an
+  operator (`@`, and `&` and `~` on servers that have them) sits on a filled badge, while
+  other ranks show the symbol alone. The title shows how many operators there are, and
+  resting the pointer on a name tells what its rank is called.
 - The macOS app lists who is in the channel you are reading, in a pane to the right of
   the conversation. People of the highest rank come first, each with the symbol of their
   rank (such as `@` or `+`), and the title shows how many there are. The list follows

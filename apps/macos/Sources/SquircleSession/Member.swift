@@ -20,6 +20,12 @@ public struct Member: Identifiable, Equatable, Sendable {
         prefixes.first.map(String.init) ?? ""
     }
 
+    /// Whether this person runs the channel: an operator (`@`), or one of
+    /// the ranks above it that some servers have (`&` and `~`).
+    public var isOperator: Bool {
+        prefixes.contains { "~&@".contains($0) }
+    }
+
     /// Whether this is the person known as `nick`, whatever the letter
     /// case. The comparison is a plain lower-casing, as for page names.
     public func isKnown(as nick: String) -> Bool {

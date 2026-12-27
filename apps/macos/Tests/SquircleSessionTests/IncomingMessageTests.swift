@@ -72,6 +72,11 @@ private func message(
         #expect(said.text == "bold red plain")
     }
 
+    @Test func whatANotificationShowsIsOneLine() {
+        // In the order it was written, too.
+        #expect(IncomingMessage.plain("one\u{2028}two \u{202E}three") == "one two three")
+    }
+
     @Test func aColourCodeTakesAtMostTwoDigitsEachSide() {
         #expect(IncomingMessage.plain("\u{3}123") == "3")
         #expect(IncomingMessage.plain("\u{3}1,234") == "4")

@@ -110,7 +110,8 @@ public struct IncomingMessage: Equatable, Sendable {
         return character.isLetter || character.isNumber || "_-[]\\`^{}|".contains(character)
     }
 
-    /// `text` without the codes for bold, colours and the like.
+    /// `text` without the codes for bold, colours and the like, and as
+    /// one line (see `DisplayText`).
     public static func plain(_ text: String) -> String {
         var result = ""
         var rest = text[...]
@@ -142,7 +143,7 @@ public struct IncomingMessage: Equatable, Sendable {
                 result.append(character)
             }
         }
-        return result
+        return DisplayText.singleLine(result)
     }
 
     /// Reads a time as the `time` tag gives it: `2026-01-01T00:00:00.000Z`.

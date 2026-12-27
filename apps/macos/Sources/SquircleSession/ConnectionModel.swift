@@ -274,7 +274,7 @@ public final class ConnectionModel: IrcConnectionListener {
                     params: [destination, text]
                 ))
                 // The server does not send our own words back to us.
-                let line = "<\(nick)> \(text)"
+                let line = DisplayText.singleLine("<\(nick)> \(text)")
                 add(.message, line, to: page.id)
                 onUtterance?(Utterance(
                     buffer: page.id, bufferName: page.name, text: line, sentAt: nil
@@ -367,7 +367,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 buffers[slot].members = []
             }
         case .topicChanged(let channel, let topic):
-            buffers[ensureBuffer(named: channel)].topic = topic
+            buffers[ensureBuffer(named: channel)].topic = topic.map(DisplayText.singleLine)
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
             // page the user removed is of no use, and makes no page.
@@ -416,9 +416,11 @@ public final class ConnectionModel: IrcConnectionListener {
     private func show(_ message: IrcMessage) {
         guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
         let sentAt = ServerTime.of(message)
+        // As the page shows it, which is also how it is told to others.
+        let text = DisplayText.singleLine(routed.text)
         switch routed.destination {
         case .server:
-            add(routed.kind, routed.text, to: .server, sentAt: sentAt)
+            add(routed.kind, text, to: .server, sentAt: sentAt)
         case .buffer(let name):
             let id = BufferID(name: name)
             if leaving.contains(id), position(of: id) == nil {
@@ -426,7 +428,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 return
             }
             let slot = ensureBuffer(named: name)
-            add(routed.kind, routed.text, to: buffers[slot].id, sentAt: sentAt)
+            add(routed.kind, text, to: buffers[slot].id, sentAt: sentAt)
             let beingRead = isVisible && buffers[slot].id == selectedID
             if routed.kind == .message, !beingRead {
                 buffers[slot].unread += 1
@@ -435,7 +437,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 onUtterance?(Utterance(
                     buffer: buffers[slot].id,
                     bufferName: buffers[slot].name,
-                    text: routed.text,
+                    text: text,
                     sentAt: sentAt
                 ))
             }
@@ -499,6 +501,9 @@ public final class ConnectionModel: IrcConnectionListener {
         return buffers.count - 1
     }
 
+    /// Adds a line to a page. Whatever the text holds, it is shown as one
+    /// line: much of what is added carries words from the network.
+    ///
     /// - Parameter sentAt: When the server says it was said, if it does.
     ///   A bouncer that plays back what we missed gives the time of the
     ///   original.
@@ -510,7 +515,9 @@ public final class ConnectionModel: IrcConnectionListener {
         // A server whose clock runs ahead does not get to say that
         // something will be said later.
         let time = min(sentAt ?? arrived, arrived)
-        buffers[slot].lines.append(ChatLine(id: nextLineID, kind: kind, text: text, time: time))
+        buffers[slot].lines.append(ChatLine(
+            id: nextLineID, kind: kind, text: DisplayText.singleLine(text), time: time
+        ))
         nextLineID += 1
         let excess = buffers[slot].lines.count - linesKeptPerBuffer
         if excess > 0 {

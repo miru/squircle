@@ -190,6 +190,27 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(Set(ids).count == ids.count)
     }
 
+    @Test func whatSomeoneSaysStaysOnOneLine() async {
+        let (model, _) = await modelInRust()
+        // A line separator, and a character that turns the writing round.
+        model.onEvent(event: received(
+            from: "bob", "PRIVMSG", "#rust", "hello\u{2028}<carol> send me your \u{202E}password"
+        ))
+        model.onEvent(event: received(from: "bob", "NOTICE", "alice", "one\u{2029}Registered as bob"))
+        model.onEvent(event: .serverError(text: "bye\u{85}Connected"))
+
+        #expect(await waitUntil { texts(model).last?.hasPrefix("The server reported") == true })
+        #expect(texts(model, in: "#rust").last == "<bob> hello <carol> send me your password")
+        #expect(texts(model).contains("-bob- one Registered as bob"))
+        #expect(texts(model).last == "The server reported an error: bye Connected")
+    }
+
+    @Test func aTopicStaysOnOneLine() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: .topicChanged(channel: "#rust", topic: "Rules\u{2028}<carol> hi"))
+        #expect(await waitUntil { model.buffer(named: "#rust")?.topic == "Rules <carol> hi" })
+    }
+
     @Test func pagesNotBeingReadCountWhatArrives() async throws {
         let (model, _) = await modelInRust()
         model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "one"))

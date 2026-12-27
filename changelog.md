@@ -12,6 +12,13 @@ not signed with a Developer ID and not notarised.
 
 ## 2026-12-27
 
+- What another person or a server sends is now always shown as one line, in the order
+  it was written. Characters that start a new line when shown (such as the Unicode line
+  separator) become a space, and the characters that force a direction of writing on
+  what follows are dropped. Before, a message could be written so that part of it stood
+  on a line of its own and looked like someone else's words. This holds for the lines of
+  a page, topics, the pane of other channels and notifications. Found in the security
+  review before the first release.
 - Preparing the first release, 0.1.0, at the user's request. Squircle is now licensed
   under the Apache License 2.0: the text is in `LICENSE`, and the Rust crates name the
   license in their manifests. The copyright line reads "The Squircle Authors". The

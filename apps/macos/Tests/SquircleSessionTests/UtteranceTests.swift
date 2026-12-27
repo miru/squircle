@@ -34,6 +34,13 @@ private final class Heard {
         ))
     }
 
+    @Test func whatIsToldIsOneLineLikeThePage() async {
+        let (model, _, heard) = listeningModel()
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "hello\u{2028}<carol> hi"))
+        #expect(await waitUntil(seconds: 3) { heard.all.count == 1 })
+        #expect(heard.all.first?.text == "<bob> hello <carol> hi")
+    }
+
     @Test func whatIsSaidToUsIsToldWithTheConversation() async {
         let (model, _, heard) = listeningModel()
         model.onEvent(event: received(from: "bob", "PRIVMSG", "alice", "psst"))

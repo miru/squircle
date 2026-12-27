@@ -14,11 +14,22 @@ not signed with a Developer ID and not notarised.
 
 - Preparing the first release, 0.1.0, at the user's request. Squircle is now licensed
   under the Apache License 2.0: the text is in `LICENSE`, and the Rust crates name the
-  license in their manifests. The copyright line reads "The Squircle Authors". The licenses of the dependencies were reviewed against it
-  and none stands in the way (MIT, Apache-2.0, BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0,
+  license in their manifests. The copyright line reads "The Squircle Authors". The
+  licenses of the dependencies were reviewed against it and none stands in the way (MIT, Apache-2.0, BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0,
   CDLA-Permissive-2.0). The README starts with how to build the app from source, what is
   needed for it, and what to expect of an app that is signed for one Mac only. The version
   was already 0.1.0 in the Rust workspace and in the app's `Info.plist`.
+- Three fixes from a security review of the code before the first release:
+  - A server that stops reading what the app writes, while it keeps sending, could hold
+    the connection for good: nothing more was read, the check for a dead connection did
+    not run, and even disconnecting did nothing. A message the server does not accept
+    within 60 seconds now ends the connection as "the server stopped answering", and
+    closing a connection waits 5 seconds at most.
+  - The connection settings can no longer print the server password when they are
+    written out for diagnostics (`ConnectionSettings` in `squircle-ffi`). Nothing in the
+    app printed them; this closes the door for later.
+  - A message tag whose value holds a NUL character is refused instead of sent. The app
+    sends no tags yet.
 - Every line of a conversation now shows when it was said, as hours and minutes (`09:05`)
   to its left, on your Mac's clock and time zone. What a bouncer plays back keeps the time
   it was first said, when the server gives it (IRCv3 `server-time`); everything else gets

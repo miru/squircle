@@ -391,13 +391,13 @@ impl Session {
         if message.command == "NICK" {
             // :old!user@host NICK <new>
             let old = message.source.as_ref().map(|source| source.name.as_str());
-            if let (Some(old), Some(new)) = (old, message.params.first()) {
-                if self.isupport.casemapping().eq(old, &self.nick) {
-                    self.nick.clone_from(new);
-                    actions
-                        .events
-                        .push(Event::NickChanged { nick: new.clone() });
-                }
+            if let (Some(old), Some(new)) = (old, message.params.first())
+                && self.isupport.casemapping().eq(old, &self.nick)
+            {
+                self.nick.clone_from(new);
+                actions
+                    .events
+                    .push(Event::NickChanged { nick: new.clone() });
             }
         }
 

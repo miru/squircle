@@ -563,10 +563,11 @@ where
             }
 
             // With nobody listening there is no reason to stay connected.
-            if events.is_closed() && link.quit_deadline.is_none() {
-                if let Err(error) = link.send(Message::new("QUIT", [""; 0])).await {
-                    break 'session Disconnect::Io(error);
-                }
+            if events.is_closed()
+                && link.quit_deadline.is_none()
+                && let Err(error) = link.send(Message::new("QUIT", [""; 0])).await
+            {
+                break 'session Disconnect::Io(error);
             }
         }
     };

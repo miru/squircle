@@ -27,7 +27,7 @@ fn chunk(encoded: &str) -> Vec<String> {
         .chunks(CHUNK_BYTES)
         .map(|piece| String::from_utf8_lossy(piece).into_owned())
         .collect();
-    if encoded.len() % CHUNK_BYTES == 0 {
+    if encoded.len().is_multiple_of(CHUNK_BYTES) {
         pieces.push("+".to_owned());
     }
     pieces

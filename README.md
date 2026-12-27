@@ -2,7 +2,54 @@
 
 English | [日本語](README_ja.md)
 
-A lightweight, fast IRC client for macOS and Windows.
+A lightweight, fast IRC client. The macOS app is the first one; a Windows app is planned.
+
+The current version is 0.1.0. It is released as source code only: there is no ready-made
+app to download, so you build it on your own Mac as described below. Squircle is free
+software under the [Apache License 2.0](LICENSE).
+
+## Building the macOS app from source
+
+You need:
+
+- A Mac with macOS 14 or later. The app has been built and used on macOS 27.3 on Apple
+  silicon; older versions of macOS and Intel Macs have not been tried.
+- Xcode 26 or later, the full app and not only the Command Line Tools (tried with
+  Xcode 27.3). Open Xcode once after installing it so that it finishes setting itself up.
+- Rust 1.88 or later, installed with [rustup](https://rustup.rs/).
+
+Then, in Terminal:
+
+```sh
+git clone https://github.com/miru/squircle.git
+cd squircle
+scripts/build-macos-app.sh
+open target/Squircle.app
+```
+
+The script builds the Rust core and then the app, `target/Squircle.app`.
+The first build downloads the Rust dependencies and takes several minutes. To keep the
+app, drag it into your Applications folder.
+
+Things to know about an app built this way:
+
+- It is signed ad hoc, for the Mac that built it, and it is not notarised by Apple. It
+  opens normally on that Mac. Copied to another Mac, macOS may refuse to open it; build it
+  there instead.
+- Passwords of servers are stored in the macOS keychain. Because every build has a
+  different signature, macOS may ask again for permission to read them after you rebuild.
+- To update, run `git pull` and the script again.
+
+## License
+
+Copyright 2026 The Squircle Authors
+
+Squircle is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+The app is built from open-source Rust crates under their own licenses (MIT, Apache-2.0,
+BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0 and CDLA-Permissive-2.0). `cargo deny check`
+verifies on every change that no dependency has a license outside the list in `deny.toml`;
+`cargo deny list` prints which crate uses which license.
 
 ## Architecture
 
@@ -45,11 +92,25 @@ above it:
 
 ## Development
 
-You need Rust 1.85 or later and a C compiler (used to build the TLS cryptography library).
+You need Rust 1.88 or later and a C compiler (used to build the TLS cryptography library).
+The checks also need [cargo-audit](https://crates.io/crates/cargo-audit) and
+[cargo-deny](https://crates.io/crates/cargo-deny); install them once with
+`cargo install --locked cargo-audit cargo-deny`.
+
+Development happens on the `develop` branch: start a working branch from `develop` and
+open the pull request against `develop`. The `main` branch is for releases only and
+receives what is on `develop` when a release is made. Nobody commits to either branch
+directly.
 
 Before opening a pull request, run the checks on your own machine and write the result
-into the pull request. One script runs them all: formatting, lints, tests, and generating
-the Swift bindings. It works on Linux and macOS.
+into the pull request. One script runs them all: formatting, lints, tests, generating
+the Swift bindings, and auditing the dependencies. It works on Linux and macOS.
+
+The audit runs `cargo audit` and `cargo deny check`. They fail when a crate in `Cargo.lock`
+has a known vulnerability, when a dependency has a license that `deny.toml` does not list,
+or when a crate comes from anywhere but crates.io. Both fetch the advisory database, so
+this step needs network access. When it fails, fix the cause (usually by updating the
+crate); an exception goes into `deny.toml` with its reason, and only after the user agrees.
 
 ```sh
 scripts/check.sh
@@ -119,6 +180,7 @@ swift run Squircle
 
 To get an app with its icon, which you can keep in the Dock, build the bundle instead of
 using `swift run`. This needs Xcode 26 or later; the bundle is signed for this Mac only.
+The script builds the core again first, so it is enough by itself after a `git pull`.
 
 ```sh
 scripts/build-macos-app.sh

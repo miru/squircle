@@ -465,6 +465,7 @@ where
     let mut link = Link {
         sender: &mut sender,
         events,
+        patience: keep_alive.timeout,
         quit_deadline: None,
     };
     let mut registered_at = None;
@@ -475,14 +476,14 @@ where
     let mut commands_open = true;
     let disconnect = 'session: {
         for message in session.start() {
-            if let Err(error) = link.send(message).await {
-                break 'session Disconnect::Io(error);
+            if let Err(disconnect) = link.send(message).await {
+                break 'session disconnect;
             }
         }
         for message in held {
             note_channels(&mut pending, &message);
-            if let Err(error) = link.send(message).await {
-                break 'session Disconnect::Io(error);
+            if let Err(disconnect) = link.send(message).await {
+                break 'session disconnect;
             }
         }
 
@@ -516,8 +517,8 @@ where
                                 let _ = events.send(EngineEvent::Session(event));
                             }
                             for reply in replies {
-                                if let Err(error) = link.send(reply).await {
-                                    break 'session Disconnect::Io(error);
+                                if let Err(disconnect) = link.send(reply).await {
+                                    break 'session disconnect;
                                 }
                             }
                         }
@@ -543,8 +544,8 @@ where
                             Message::new("QUIT", [""; 0])
                         }
                     };
-                    if let Err(error) = link.send(message).await {
-                        break 'session Disconnect::Io(error);
+                    if let Err(disconnect) = link.send(message).await {
+                        break 'session disconnect;
                     }
                 }
 
@@ -556,22 +557,25 @@ where
                     }
                     asked_at = Some(Instant::now());
                     let question = Message::new("PING", [KEEP_ALIVE_TOKEN]);
-                    if let Err(error) = link.send(question).await {
-                        break 'session Disconnect::Io(error);
+                    if let Err(disconnect) = link.send(question).await {
+                        break 'session disconnect;
                     }
                 }
             }
 
             // With nobody listening there is no reason to stay connected.
-            if events.is_closed() && link.quit_deadline.is_none() {
-                if let Err(error) = link.send(Message::new("QUIT", [""; 0])).await {
-                    break 'session Disconnect::Io(error);
-                }
+            if events.is_closed()
+                && link.quit_deadline.is_none()
+                && let Err(disconnect) = link.send(Message::new("QUIT", [""; 0])).await
+            {
+                break 'session disconnect;
             }
         }
     };
 
-    let _ = sender.shutdown().await;
+    // Closing waits for what is still to be written, and a server that
+    // has stopped reading would keep us here for good.
+    let _ = tokio::time::timeout(QUIT_GRACE, sender.shutdown()).await;
     let mut channels: Vec<String> = session
         .channels()
         .iter()
@@ -645,22 +649,34 @@ fn joins(channels: &[String]) -> Vec<Message> {
 struct Link<'a, W> {
     sender: &'a mut Sender<W>,
     events: &'a EventSender,
+    /// How long the server may take to accept a message.
+    patience: Duration,
     /// Set once a `QUIT` has gone out: when to stop waiting for the server.
     quit_deadline: Option<Instant>,
 }
 
 impl<W: AsyncWrite + Unpin> Link<'_, W> {
     /// Sends one message. A message that cannot be sent is reported as an
-    /// event; only a broken connection is an error.
-    async fn send(&mut self, message: Message) -> io::Result<()> {
-        let failure = match self.sender.send(&message).await {
+    /// event; only a connection that is of no more use is an error, and
+    /// the error says how it ended.
+    ///
+    /// A server that no longer reads what we write would otherwise hold
+    /// the whole loop here: nothing more would be read, the keep-alive
+    /// would not run, and not even leaving would work. So a message the
+    /// server does not accept in time ends the connection.
+    async fn send(&mut self, message: Message) -> Result<(), Disconnect> {
+        let sent = tokio::time::timeout(self.patience, self.sender.send(&message)).await;
+        let Ok(sent) = sent else {
+            return Err(Disconnect::TimedOut);
+        };
+        let failure = match sent {
             Ok(()) => {
                 if message.command == "QUIT" && self.quit_deadline.is_none() {
                     self.quit_deadline = Some(Instant::now() + QUIT_GRACE);
                 }
                 return Ok(());
             }
-            Err(SendError::Io(error)) => return Err(error),
+            Err(SendError::Io(error)) => return Err(Disconnect::Io(error)),
             Err(SendError::Encode(error)) => SendFailure::Invalid(error),
             Err(SendError::Unmappable(error)) => SendFailure::Unmappable(error),
             Err(SendError::TooLong) => SendFailure::TooLong,
@@ -755,6 +771,88 @@ mod tests {
             writer: server_write,
         };
         (handle, events, server)
+    }
+
+    /// A way out that stops taking anything once it is clogged, the way a
+    /// socket does when the other end no longer reads: writing, flushing
+    /// and closing all wait for ever.
+    struct Clogging<W> {
+        inner: W,
+        clogged: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl<W: AsyncWrite + Unpin> AsyncWrite for Clogging<W> {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<io::Result<usize>> {
+            if self.clogged.load(Ordering::SeqCst) {
+                return std::task::Poll::Pending;
+            }
+            std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+        }
+
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            if self.clogged.load(Ordering::SeqCst) {
+                return std::task::Poll::Pending;
+            }
+            std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            if self.clogged.load(Ordering::SeqCst) {
+                return std::task::Poll::Pending;
+            }
+            std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
+    /// Starts an engine wired to a fake server, whose way out the test can
+    /// clog.
+    fn start_cloggable() -> (
+        Handle,
+        Events,
+        FakeServer,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let (client_side, server_side) = tokio::io::duplex(4096);
+        let (client_read, client_write) = tokio::io::split(client_side);
+        let (server_read, server_write) = tokio::io::split(server_side);
+        let encoding = TextEncoding::utf8();
+        let clogged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = Clogging {
+            inner: client_write,
+            clogged: Arc::clone(&clogged),
+        };
+
+        let (handle, mut commands, events_tx, events) = channels();
+        tokio::spawn(async move {
+            let receiver = Receiver::new(client_read, encoding);
+            let sender = Sender::new(writer, encoding);
+            let ended = run(
+                receiver,
+                sender,
+                Config::new("alice"),
+                &mut commands,
+                &events_tx,
+                Start::default(),
+            )
+            .await;
+            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+        });
+
+        let server = FakeServer {
+            reader: BufReader::new(server_read),
+            writer: server_write,
+        };
+        (handle, events, server, clogged)
     }
 
     async fn next(events: &mut Events) -> EngineEvent {
@@ -1394,5 +1492,74 @@ mod tests {
             EngineEvent::Disconnected(Disconnect::ConnectFailed(_))
         ));
         assert!(events.recv().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_stops_reading_is_given_up_on() {
+        let (handle, mut events, mut server, clogged) = start_cloggable();
+        server.register().await;
+        loop {
+            if let EngineEvent::Session(Event::Registered { .. }) = eventually(&mut events).await {
+                break;
+            }
+        }
+
+        // From here on nothing we write is taken. The server keeps talking,
+        // so the silence that the keep-alive looks for never comes.
+        clogged.store(true, Ordering::SeqCst);
+        handle
+            .send(Message::new("PRIVMSG", ["#rust", "anyone there?"]))
+            .unwrap();
+        let chatter = tokio::spawn(async move {
+            loop {
+                server.say(":bob!b@host PRIVMSG #rust :still here").await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+
+        let asked = Instant::now();
+        loop {
+            if let EngineEvent::Disconnected(disconnect) = eventually(&mut events).await {
+                assert!(
+                    matches!(disconnect, Disconnect::TimedOut),
+                    "got {disconnect:?}"
+                );
+                break;
+            }
+        }
+        // Not at once, and not much later than the answer to a keep-alive
+        // question may take; closing the stuck connection is not waited
+        // for without end either.
+        let waited = asked.elapsed();
+        let patience = KeepAlive::default().timeout;
+        assert!(waited >= patience, "gave up after only {waited:?}");
+        assert!(
+            waited <= patience + QUIT_GRACE + Duration::from_secs(1),
+            "took {waited:?}"
+        );
+        chatter.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leaving_works_while_the_server_does_not_read() {
+        let (handle, mut events, mut server, clogged) = start_cloggable();
+        server.register().await;
+        loop {
+            if let EngineEvent::Session(Event::Registered { .. }) = eventually(&mut events).await {
+                break;
+            }
+        }
+
+        clogged.store(true, Ordering::SeqCst);
+        handle
+            .send(Message::new("PRIVMSG", ["#rust", "anyone there?"]))
+            .unwrap();
+        handle.quit(None).unwrap();
+
+        loop {
+            if let EngineEvent::Disconnected(_) = eventually(&mut events).await {
+                break;
+            }
+        }
     }
 }

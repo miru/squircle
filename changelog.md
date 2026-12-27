@@ -4,8 +4,78 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
+## 0.1.0
+
+The first release: everything recorded below. It is released as source code only, for
+macOS; see "Building the macOS app from source" in the [README](README.md). The app is
+not signed with a Developer ID and not notarised.
+
 ## 2026-12-27
 
+- `scripts/build-macos-app.sh` now builds the Rust core itself before the app, by running
+  `scripts/build-apple-core.sh`. Before, it used whatever core was left from an earlier
+  build: after a `git pull` that changed the core, the Swift code failed to compile with
+  an error about a name it could not find (the user ran into this). One script is now
+  enough to build the app and to update it.
+- What another person or a server sends is now always shown as one line, in the order
+  it was written. Characters that start a new line when shown (such as the Unicode line
+  separator) become a space, and the characters that force a direction of writing on
+  what follows are dropped. Before, a message could be written so that part of it stood
+  on a line of its own and looked like someone else's words. This holds for the lines of
+  a page, topics, the pane of other channels and notifications. Found in the security
+  review before the first release.
+- Preparing the first release, 0.1.0, at the user's request. Squircle is now licensed
+  under the Apache License 2.0: the text is in `LICENSE`, and the Rust crates name the
+  license in their manifests. The copyright line reads "The Squircle Authors". The
+  licenses of the dependencies were reviewed against it and none stands in the way (MIT, Apache-2.0, BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0,
+  CDLA-Permissive-2.0). The README starts with how to build the app from source, what is
+  needed for it, and what to expect of an app that is signed for one Mac only. The version
+  was already 0.1.0 in the Rust workspace and in the app's `Info.plist`.
+- Three fixes from a security review of the code before the first release:
+  - A server that stops reading what the app writes, while it keeps sending, could hold
+    the connection for good: nothing more was read, the check for a dead connection did
+    not run, and even disconnecting did nothing. A message the server does not accept
+    within 60 seconds now ends the connection as "the server stopped answering", and
+    closing a connection waits 5 seconds at most.
+  - The connection settings can no longer print the server password when they are
+    written out for diagnostics (`ConnectionSettings` in `squircle-ffi`). Nothing in the
+    app printed them; this closes the door for later.
+  - A message tag whose value holds a NUL character is refused instead of sent. The app
+    sends no tags yet.
+- Every line of a conversation now shows when it was said, as hours and minutes (`09:05`)
+  to its left, on your Mac's clock and time zone. What a bouncer plays back keeps the time
+  it was first said, when the server gives it (IRCv3 `server-time`); everything else gets
+  the time it arrived. Where the day changes, and at the top of a page, the date is
+  written between the lines, so that yesterday's words cannot be taken for today's. Resting
+  the pointer on a time shows the date and the seconds. There is no setting to hide the
+  times or to change their format yet.
+- In the list of users, those who run the channel now stand out: the symbol of an
+  operator (`@`, and `&` and `~` on servers that have them) sits on a filled badge, while
+  other ranks show the symbol alone. The title shows how many operators there are, and
+  resting the pointer on a name tells what its rank is called.
+- The macOS app lists who is in the channel you are reading, in a pane to the right of
+  the conversation. People of the highest rank come first, each with the symbol of their
+  rank (such as `@` or `+`), and the title shows how many there are. The list follows
+  joins, parts, quits, kicks, and changes of nickname and of rank. Your own nickname is in
+  bold. Drag the pane's left edge to change its width; the button with two people in the
+  toolbar hides and shows it. The list is empty while you are not connected. Clicking a
+  name does nothing yet.
+- For that, the core's event for a change of members now carries the whole list, in the
+  order to show it, and reaches the app (`ConnectionEvent::MembersChanged`).
+- The checks now audit the dependencies, at the user's request. `scripts/check.sh` runs
+  `cargo audit` and `cargo deny check` after the other steps: a known vulnerability in a
+  crate, a license that `deny.toml` does not list, or a crate from anywhere but crates.io
+  fails the checks. Both tools have to be installed once
+  (`cargo install --locked cargo-audit cargo-deny`); the script says so and stops when
+  one is missing.
+- The first audit found a vulnerability: `time` 0.3.45 (RUSTSEC-2026-0009, a denial of
+  service when parsing dates in the RFC 2822 format). The crate is used only by the tests,
+  to make certificates, and is not part of the app. It is updated to 0.3.55. The fixed
+  versions need Rust 1.88, so the oldest Rust the project supports rises from 1.85 to 1.88.
+- Development moved to the `develop` branch, at the user's request. Working branches start
+  from `develop` and pull requests go to `develop`; `main` is for releases only. `develop`
+  was created from `main` as it was on this day. How and when releases are made is not
+  decided yet.
 - The macOS app notifies of keywords. Add keywords in the settings (General): when
   somebody else says something that contains one, the app shows a notification and plays a
   sound, also while it is the frontmost app and when "Notify about" is set to nothing. A

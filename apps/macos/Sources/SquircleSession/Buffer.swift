@@ -40,6 +40,10 @@ public struct Buffer: Identifiable, Equatable, Sendable {
     public internal(set) var topic: String?
     /// Whether we are in the channel now. Always `false` for other pages.
     public internal(set) var isJoined = false
+    /// Who is in the channel, in the order to show them: those of the
+    /// highest rank first. Empty for other pages, while we are not in the
+    /// channel, and until the server has listed everyone.
+    public internal(set) var members: [Member] = []
     /// How many things were said here since the page was last read.
     public internal(set) var unread = 0
 

@@ -48,6 +48,21 @@ import Testing
         }
     }
 
+    @Test func everyKnownRankHasANameInEveryLanguage() {
+        let english = Strings(language: .english)
+        let japanese = Strings(language: .japanese)
+        for symbol in ["~", "&", "@", "%", "+"] {
+            #expect(english.rankName(symbol)?.isEmpty == false, "\(symbol)")
+            #expect(japanese.rankName(symbol)?.isEmpty == false, "\(symbol)")
+            #expect(english.rankName(symbol) != japanese.rankName(symbol), "\(symbol)")
+        }
+        // The word Japanese IRC users know an operator by.
+        #expect(japanese.rankName("@")?.contains("なると") == true)
+        // No rank, and a symbol of a server's own, have no name.
+        #expect(english.rankName("") == nil)
+        #expect(japanese.rankName("!") == nil)
+    }
+
     @Test func textsWithNamesKeepTheNames() {
         for language in Language.allCases {
             let strings = Strings(language: language)
@@ -56,6 +71,7 @@ import Testing
             #expect(strings.points(13).contains("13"))
             #expect(strings.addChannelTitle(server: "Cafe").contains("Cafe"))
             #expect(strings.channelNotSaved(reason: "disk full").contains("disk full"))
+            #expect(strings.operators(count: 3).contains("3"))
         }
         #expect(Strings(language: .english).points(13.5).contains("13.5"))
     }

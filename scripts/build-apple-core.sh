@@ -39,4 +39,4 @@ xcodebuild -create-xcframework \
     -output "$app/Frameworks/SquircleCoreFFI.xcframework"
 cp "$work/bindings/SquircleCore.swift" "$app/Sources/SquircleCore/SquircleCore.swift"
 
-echo "The core is ready. Next: cd apps/macos && swift build"
+echo "The core is ready."

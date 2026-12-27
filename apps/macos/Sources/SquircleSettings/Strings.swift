@@ -1,3 +1,5 @@
+import Foundation
+
 /// A text the app shows.
 public enum TextKey: CaseIterable, Sendable {
     // Connecting.
@@ -54,6 +56,11 @@ public enum TextKey: CaseIterable, Sendable {
     case otherChannelsClear
     case otherChannelsShow
     case otherChannelsHide
+    // The list of who is in a channel
+    case members
+    case membersShow
+    case membersHide
+    case membersNotJoined
     // Settings.
     case settingsGeneral
     case settingsAppearance
@@ -122,11 +129,63 @@ public struct Strings: Equatable, Sendable {
         }
     }
 
+    /// The name of a day, as written between the lines of two days:
+    /// `Sunday, December 27, 2026` or `2026年12月27日日曜日`.
+    public func dayHeading(for time: Date, calendar: Calendar = .current) -> String {
+        time.formatted(Date.FormatStyle(
+            date: .complete, time: .omitted,
+            locale: locale, calendar: calendar, timeZone: calendar.timeZone
+        ))
+    }
+
+    /// The day and the time to the second, for when the hours and minutes
+    /// beside a line are not enough.
+    public func fullTime(for time: Date, calendar: Calendar = .current) -> String {
+        time.formatted(Date.FormatStyle(
+            date: .complete, time: .standard,
+            locale: locale, calendar: calendar, timeZone: calendar.timeZone
+        ))
+    }
+
+    /// How dates are written in this language.
+    private var locale: Locale {
+        switch language {
+        case .english: Locale(identifier: "en_US")
+        case .japanese: Locale(identifier: "ja_JP")
+        }
+    }
+
     /// Why a connection ended.
     public func disconnected(reason: String) -> String {
         switch language {
         case .english: "Disconnected: \(reason)"
         case .japanese: "切断しました：\(reason)"
+        }
+    }
+
+    /// The name of the rank a symbol beside a nickname stands for, or
+    /// `nil` for no symbol and for one that only some server knows.
+    public func rankName(_ symbol: String) -> String? {
+        switch (symbol, language) {
+        case ("~", .english): "Owner"
+        case ("~", .japanese): "オーナー"
+        case ("&", .english): "Administrator"
+        case ("&", .japanese): "管理者"
+        case ("@", .english): "Operator"
+        case ("@", .japanese): "オペレーター（なると）"
+        case ("%", .english): "Half operator"
+        case ("%", .japanese): "ハーフオペレーター"
+        case ("+", .english): "Voice"
+        case ("+", .japanese): "発言権"
+        default: nil
+        }
+    }
+
+    /// How many of the people in a channel run it.
+    public func operators(count: Int) -> String {
+        switch language {
+        case .english: count == 1 ? "1 operator" : "\(count) operators"
+        case .japanese: "オペレーター（なると）\(count) 人"
         }
     }
 
@@ -272,6 +331,10 @@ public struct Strings: Equatable, Sendable {
         case .otherChannelsClear: "Clear"
         case .otherChannelsShow: "Show what is said in other channels"
         case .otherChannelsHide: "Hide"
+        case .members: "Users"
+        case .membersShow: "Show who is in the channel"
+        case .membersHide: "Hide who is in the channel"
+        case .membersNotJoined: "You are not in this channel."
         case .settingsGeneral: "General"
         case .settingsAppearance: "Appearance"
         case .language: "Language"
@@ -378,6 +441,10 @@ public struct Strings: Equatable, Sendable {
         case .otherChannelsClear: "消去"
         case .otherChannelsShow: "ほかのチャンネルの発言を表示"
         case .otherChannelsHide: "隠す"
+        case .members: "ユーザー"
+        case .membersShow: "チャンネルにいるユーザーを表示"
+        case .membersHide: "チャンネルにいるユーザーを隠す"
+        case .membersNotJoined: "このチャンネルには入っていません。"
         case .settingsGeneral: "一般"
         case .settingsAppearance: "表示"
         case .language: "言語"

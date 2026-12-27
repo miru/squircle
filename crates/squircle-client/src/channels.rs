@@ -14,6 +14,15 @@ pub struct Member {
 }
 
 impl Member {
+    /// Someone with this nickname who holds these rank symbols, highest
+    /// first.
+    pub fn new(nick: &str, prefixes: &str) -> Self {
+        Self {
+            nick: nick.to_owned(),
+            prefixes: prefixes.to_owned(),
+        }
+    }
+
     /// The nickname, as the server last wrote it.
     pub fn nick(&self) -> &str {
         &self.nick
@@ -56,6 +65,26 @@ impl Channel {
     /// Everyone in the channel, in alphabetical order of nickname.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         self.members.values()
+    }
+
+    /// Everyone in the channel the way a list of users shows them: those
+    /// of the highest rank first, and in alphabetical order of nickname
+    /// within a rank. `rank_symbols` lists every rank symbol, highest
+    /// first, as [`Isupport::prefix`] gives them; a symbol that is not
+    /// among them counts as no rank.
+    pub fn members_by_rank(&self, rank_symbols: &str) -> Vec<&Member> {
+        let rank = |member: &Member| {
+            member
+                .prefixes
+                .chars()
+                .filter_map(|held| rank_symbols.chars().position(|known| known == held))
+                .min()
+                .unwrap_or(usize::MAX)
+        };
+        let mut members: Vec<&Member> = self.members.values().collect();
+        // Stable: the alphabetical order is kept within a rank.
+        members.sort_by_key(|member| rank(member));
+        members
     }
 
     /// How many people are in the channel.
@@ -310,10 +339,10 @@ impl Channels {
                             self.joined.insert(key, channel);
                             changes.push(Change::Joined(name.to_owned()));
                         }
-                    } else if let Some(channel) = self.joined.get_mut(&key) {
-                        if channel.add(nick) {
-                            changes.push(Change::Members(channel.name.clone()));
-                        }
+                    } else if let Some(channel) = self.joined.get_mut(&key)
+                        && channel.add(nick)
+                    {
+                        changes.push(Change::Members(channel.name.clone()));
                     }
                 }
             }
@@ -356,10 +385,10 @@ impl Channels {
             }
             "353" => {
                 // 353 <me> <symbol> <channel> :<names>
-                if let [_, .., name, names] = params.as_slice() {
-                    if let Some(channel) = self.joined.get_mut(&self.mapping.fold(name)) {
-                        channel.receive_names(names, isupport.prefix().1);
-                    }
+                if let [_, .., name, names] = params.as_slice()
+                    && let Some(channel) = self.joined.get_mut(&self.mapping.fold(name))
+                {
+                    channel.receive_names(names, isupport.prefix().1);
                 }
             }
             "366" => {
@@ -367,11 +396,11 @@ impl Channels {
                 let channel = params
                     .get(1)
                     .and_then(|name| self.joined.get_mut(&self.mapping.fold(name)));
-                if let Some(channel) = channel {
-                    if let Some(complete) = channel.incoming.take() {
-                        channel.members = complete;
-                        changes.push(Change::Members(channel.name.clone()));
-                    }
+                if let Some(channel) = channel
+                    && let Some(complete) = channel.incoming.take()
+                {
+                    channel.members = complete;
+                    changes.push(Change::Members(channel.name.clone()));
                 }
             }
             "332" => {
@@ -394,12 +423,11 @@ impl Channels {
             }
             "MODE" => {
                 // :nick!user@host MODE <target> <modes> [<argument>...]
-                if let [name, modes, arguments @ ..] = params.as_slice() {
-                    if let Some(channel) = self.joined.get_mut(&self.mapping.fold(name)) {
-                        if channel.apply_modes(modes, arguments, isupport) {
-                            changes.push(Change::Members(channel.name.clone()));
-                        }
-                    }
+                if let [name, modes, arguments @ ..] = params.as_slice()
+                    && let Some(channel) = self.joined.get_mut(&self.mapping.fold(name))
+                    && channel.apply_modes(modes, arguments, isupport)
+                {
+                    changes.push(Change::Members(channel.name.clone()));
                 }
             }
             _ => {}
@@ -414,10 +442,10 @@ impl Channels {
             if let Some(channel) = self.joined.remove(&key) {
                 changes.push(Change::Left(channel.name));
             }
-        } else if let Some(channel) = self.joined.get_mut(&key) {
-            if channel.remove(nick) {
-                changes.push(Change::Members(channel.name.clone()));
-            }
+        } else if let Some(channel) = self.joined.get_mut(&key)
+            && channel.remove(nick)
+        {
+            changes.push(Change::Members(channel.name.clone()));
         }
     }
 
@@ -561,6 +589,44 @@ mod tests {
         // The end of a list that never started changes nothing either.
         assert_eq!(fixture.feed(":srv 366 alice #rust :End"), []);
         assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn lists_members_highest_rank_first_then_by_name() {
+        let mut fixture = Fixture::with_isupport(&["PREFIX=(qaohv)~&@%+"]);
+        fixture.feed(":alice!a@host JOIN #rust");
+        fixture.feed(":srv 353 alice = #rust :zed +Yuki @+bob alice %dave ~carol @Adam &eve");
+        fixture.feed(":srv 366 alice #rust :End of /NAMES list.");
+
+        let listed: Vec<String> = fixture
+            .channels
+            .get("#rust")
+            .unwrap()
+            .members_by_rank("~&@%+")
+            .iter()
+            .map(|member| format!("{}{}", member.prefixes(), member.nick()))
+            .collect();
+        // Within a rank, names are in the server's order, whatever their
+        // letter case.
+        assert_eq!(
+            listed,
+            [
+                "~carol", "&eve", "@Adam", "@+bob", "%dave", "+Yuki", "alice", "zed"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rank_the_server_did_not_announce_sorts_with_no_rank() {
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":bob!b@host MODE #rust +v alice");
+        let channel = fixture.channels.get("#rust").unwrap();
+        let listed: Vec<&str> = channel
+            .members_by_rank("@")
+            .iter()
+            .map(|member| member.nick())
+            .collect();
+        assert_eq!(listed, ["bob", "alice", "carol"]);
     }
 
     #[test]

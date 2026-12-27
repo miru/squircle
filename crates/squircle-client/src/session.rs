@@ -3,7 +3,7 @@
 use squircle_proto::Message;
 
 use crate::caps::{self, Capabilities};
-use crate::channels::{Change, Channel, Channels};
+use crate::channels::{Change, Channel, Channels, Member};
 use crate::config::Config;
 use crate::isupport::Isupport;
 use crate::sasl;
@@ -61,11 +61,13 @@ pub enum Event {
         /// The channel's name.
         channel: String,
     },
-    /// The people in a channel, or their ranks, changed. The new list is
-    /// in [`Session::channels`].
+    /// The people in a channel, or their ranks, changed.
     MembersChanged {
         /// The channel's name.
         channel: String,
+        /// Everyone in the channel now, those of the highest rank first
+        /// and in alphabetical order of nickname within a rank.
+        members: Vec<Member>,
     },
     /// A channel's topic was learned, set or cleared.
     TopicChanged {
@@ -391,13 +393,13 @@ impl Session {
         if message.command == "NICK" {
             // :old!user@host NICK <new>
             let old = message.source.as_ref().map(|source| source.name.as_str());
-            if let (Some(old), Some(new)) = (old, message.params.first()) {
-                if self.isupport.casemapping().eq(old, &self.nick) {
-                    self.nick.clone_from(new);
-                    actions
-                        .events
-                        .push(Event::NickChanged { nick: new.clone() });
-                }
+            if let (Some(old), Some(new)) = (old, message.params.first())
+                && self.isupport.casemapping().eq(old, &self.nick)
+            {
+                self.nick.clone_from(new);
+                actions
+                    .events
+                    .push(Event::NickChanged { nick: new.clone() });
             }
         }
 
@@ -406,7 +408,18 @@ impl Session {
             .extend(changes.into_iter().map(|change| match change {
                 Change::Joined(channel) => Event::Joined { channel },
                 Change::Left(channel) => Event::Left { channel },
-                Change::Members(channel) => Event::MembersChanged { channel },
+                Change::Members(channel) => {
+                    let rank_symbols = self.isupport.prefix().1;
+                    let members = self
+                        .channels
+                        .get(&channel)
+                        .map(|known| known.members_by_rank(rank_symbols))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    Event::MembersChanged { channel, members }
+                }
                 Change::Topic(channel) => {
                     let topic = self
                         .channels
@@ -525,9 +538,18 @@ mod tests {
         events
     }
 
-    fn members_changed(channel: &str) -> Event {
+    /// `members` are written as rank symbols and nickname: `"@bob"`.
+    fn members_changed(channel: &str, members: &[&str]) -> Event {
+        let members = members
+            .iter()
+            .map(|member| {
+                let nick = member.trim_start_matches(['~', '&', '@', '%', '+']);
+                Member::new(nick, &member[..member.len() - nick.len()])
+            })
+            .collect();
         Event::MembersChanged {
             channel: channel.into(),
+            members,
         }
     }
 
@@ -555,7 +577,7 @@ mod tests {
         );
         assert_eq!(
             events(&mut session, ":srv 366 alice #rust :End of /NAMES list."),
-            [members_changed("#rust")]
+            [members_changed("#rust", &["@bob", "alice"])]
         );
 
         let channel = session.channels().get("#RUST").unwrap();
@@ -597,7 +619,7 @@ mod tests {
                 Event::NickChanged {
                     nick: "alicia".into()
                 },
-                members_changed("#rust"),
+                members_changed("#rust", &["alicia"]),
             ]
         );
         assert_eq!(session.nick(), "alicia");
@@ -619,10 +641,79 @@ mod tests {
 
         assert_eq!(
             events(&mut session, ":bob!b@host NICK robert"),
-            [members_changed("#rust")]
+            [members_changed("#rust", &["alice", "robert"])]
         );
         assert_eq!(session.nick(), "alice");
         assert_eq!(events(&mut session, ":zed!z@host NICK zoe"), []);
+    }
+
+    #[test]
+    fn reports_the_members_in_the_order_of_the_servers_ranks() {
+        let mut session = registered();
+        feed(
+            &mut session,
+            ":srv 005 alice PREFIX=(qaohv)~&@%+ :are supported",
+        );
+        feed(&mut session, ":alice!a@host JOIN #rust");
+        feed(
+            &mut session,
+            ":srv 353 alice = #rust :alice +zed @bob ~carol",
+        );
+        assert_eq!(
+            events(&mut session, ":srv 366 alice #rust :End of /NAMES list."),
+            [members_changed(
+                "#rust",
+                &["~carol", "@bob", "+zed", "alice"]
+            )]
+        );
+
+        // A new rank moves its holder up the list.
+        assert_eq!(
+            events(&mut session, ":carol!c@host MODE #rust +o alice"),
+            [members_changed(
+                "#rust",
+                &["~carol", "@alice", "@bob", "+zed"]
+            )]
+        );
+        assert_eq!(
+            events(&mut session, ":bob!b@host QUIT :bye"),
+            [members_changed("#rust", &["~carol", "@alice", "+zed"])]
+        );
+    }
+
+    #[test]
+    fn a_bouncer_that_puts_us_into_a_channel_tells_us_who_the_operators_are() {
+        // What ZNC sends on attaching: the server's parameters, then for
+        // each channel a JOIN of our own, the topic and the names.
+        let mut session = registered();
+        feed(
+            &mut session,
+            ":irc.znc.in 005 alice CHANTYPES=#&!+ PREFIX=(ov)@+ CASEMAPPING=rfc1459 :are supported",
+        );
+        feed(&mut session, ":alice!~a@host.example.jp JOIN :#name:*.jp");
+        feed(
+            &mut session,
+            ":irc.example.jp 353 alice @ #name:*.jp :alice @bob +carol dave ",
+        );
+        assert_eq!(
+            events(
+                &mut session,
+                ":irc.example.jp 366 alice #name:*.jp :End of NAMES list."
+            ),
+            [members_changed(
+                "#name:*.jp",
+                &["@bob", "+carol", "alice", "dave"]
+            )]
+        );
+
+        // Being made an operator ourselves shows as well.
+        assert_eq!(
+            events(&mut session, ":bob!~b@host MODE #name:*.jp +o alice"),
+            [members_changed(
+                "#name:*.jp",
+                &["@alice", "@bob", "+carol", "dave"]
+            )]
+        );
     }
 
     #[test]

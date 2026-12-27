@@ -12,6 +12,9 @@ not signed with a Developer ID and not notarised.
 
 ## 2026-12-27
 
+- The repository is public (the user published it), and GitHub Actions is back: it runs
+  `scripts/check.sh` for every pull request and for every push to `develop` and `main`.
+  `develop` went into `main` for the release with a merge commit.
 - `scripts/build-macos-app.sh` now builds the Rust core itself before the app, by running
   `scripts/build-apple-core.sh`. Before, it used whatever core was left from an earlier
   build: after a `git pull` that changed the core, the Swift code failed to compile with

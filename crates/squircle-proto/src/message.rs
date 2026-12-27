@@ -64,8 +64,8 @@ pub enum EncodeError {
     /// A parameter other than the last is empty, contains a space or starts
     /// with `:`. The value is the parameter's index.
     InvalidMiddleParam(usize),
-    /// Some part contains a NUL, CR or LF. Tag values are exempt because
-    /// they are escaped.
+    /// Some part contains a NUL, CR or LF. A CR or LF in a tag value is
+    /// exempt because it is escaped; there is no escape for NUL.
     InvalidCharacter,
 }
 
@@ -178,6 +178,9 @@ impl Message {
                 return Err(EncodeError::InvalidTagKey);
             }
             check_characters(&tag.key)?;
+            if tag.value.contains('\0') {
+                return Err(EncodeError::InvalidCharacter);
+            }
             out.push(if index == 0 { '@' } else { ';' });
             out.push_str(&tag.key);
             if !tag.value.is_empty() {
@@ -484,5 +487,13 @@ mod tests {
         for line in lines {
             assert_eq!(parse(line).encode().unwrap(), line, "for {line:?}");
         }
+    }
+
+    #[test]
+    fn a_tag_value_cannot_carry_a_nul() {
+        // CR and LF are escaped; there is no escape for NUL.
+        let mut msg = Message::new("TAGMSG", ["#a"]);
+        msg.tags = vec![Tag::new("+x", "a\0b")];
+        assert_eq!(msg.encode(), Err(EncodeError::InvalidCharacter));
     }
 }

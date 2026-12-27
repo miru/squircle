@@ -7,7 +7,7 @@
 
 - Rust のコア 5 クレート（`squircle-proto`、`squircle-net`、`squircle-client`、
   `squircle-engine`、`squircle-ffi`）がある
-- テストは 174 件（単体 172、文書内 2）。Linux と macOS（arm64）で全件合格
+- テストは 178 件（単体 176、文書内 2）。Linux と macOS（arm64）で全件合格
 - 切れた接続の検知と自動再接続がコアにある（D19）。無応答なら PING で確かめ、切れたら待ち時間を
   延ばしながら接続し直し、参加していたチャンネルに戻る。アプリはサーバーごとに有効、無効を
   保存する（既定は有効）

@@ -6,6 +6,17 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- Three fixes from a security review of the code before the first release:
+  - A server that stops reading what the app writes, while it keeps sending, could hold
+    the connection for good: nothing more was read, the check for a dead connection did
+    not run, and even disconnecting did nothing. A message the server does not accept
+    within 60 seconds now ends the connection as "the server stopped answering", and
+    closing a connection waits 5 seconds at most.
+  - The connection settings can no longer print the server password when they are
+    written out for diagnostics (`ConnectionSettings` in `squircle-ffi`). Nothing in the
+    app printed them; this closes the door for later.
+  - A message tag whose value holds a NUL character is refused instead of sent. The app
+    sends no tags yet.
 - Every line of a conversation now shows when it was said, as hours and minutes (`09:05`)
   to its left, on your Mac's clock and time zone. What a bouncer plays back keeps the time
   it was first said, when the server gives it (IRCv3 `server-time`); everything else gets

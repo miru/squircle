@@ -23,12 +23,11 @@
 ```sh
 git clone https://github.com/miru/squircle.git
 cd squircle
-scripts/build-apple-core.sh
 scripts/build-macos-app.sh
 open target/Squircle.app
 ```
 
-1 つ目のスクリプトが Rust のコアを、2 つ目がアプリ `target/Squircle.app` をビルドします。
+このスクリプトが、Rust のコア、続いてアプリ `target/Squircle.app` をビルドします。
 初回は Rust の依存ライブラリをダウンロードするので、数分かかります。アプリを残しておくには、
 「アプリケーション」フォルダにドラッグしてください。
 
@@ -39,7 +38,7 @@ open target/Squircle.app
   その Mac でビルドしてください。
 - サーバーのパスワードは macOS のキーチェーンに保存します。ビルドのたびに署名が変わるため、
   ビルドし直したあとに、キーチェーンを読む許可を macOS がもう一度尋ねることがあります。
-- 更新するには、`git pull` のあと、2 つのスクリプトをもう一度実行します。
+- 更新するには、`git pull` のあと、このスクリプトをもう一度実行します。
 
 ## ライセンス
 
@@ -179,6 +178,7 @@ swift run Squircle
 
 アイコンの付いたアプリとして使う（Dock に置く）には、`swift run` の代わりにバンドルを
 作ります。Xcode 26 以降が必要です。バンドルはこの Mac だけで動く署名になります。
+スクリプトは最初にコアを作り直すので、`git pull` のあともこれだけで足ります。
 
 ```sh
 scripts/build-macos-app.sh

@@ -23,12 +23,11 @@ Then, in Terminal:
 ```sh
 git clone https://github.com/miru/squircle.git
 cd squircle
-scripts/build-apple-core.sh
 scripts/build-macos-app.sh
 open target/Squircle.app
 ```
 
-The first script builds the Rust core and the second one the app, `target/Squircle.app`.
+The script builds the Rust core and then the app, `target/Squircle.app`.
 The first build downloads the Rust dependencies and takes several minutes. To keep the
 app, drag it into your Applications folder.
 
@@ -39,7 +38,7 @@ Things to know about an app built this way:
   there instead.
 - Passwords of servers are stored in the macOS keychain. Because every build has a
   different signature, macOS may ask again for permission to read them after you rebuild.
-- To update, run `git pull` and the two scripts again.
+- To update, run `git pull` and the script again.
 
 ## License
 
@@ -181,6 +180,7 @@ swift run Squircle
 
 To get an app with its icon, which you can keep in the Dock, build the bundle instead of
 using `swift run`. This needs Xcode 26 or later; the bundle is signed for this Mac only.
+The script builds the core again first, so it is enough by itself after a `git pull`.
 
 ```sh
 scripts/build-macos-app.sh

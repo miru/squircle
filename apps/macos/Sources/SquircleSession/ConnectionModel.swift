@@ -97,6 +97,11 @@ public final class ConnectionModel: IrcConnectionListener {
         events.finish()
     }
 
+    /// Our nickname on this server, while it knows us.
+    public var ownNick: String? {
+        if case .registered(let nick) = phase { nick } else { nil }
+    }
+
     /// The page being read.
     public var selected: Buffer {
         buffers.first { $0.id == selectedID } ?? buffers[0]
@@ -359,9 +364,18 @@ public final class ConnectionModel: IrcConnectionListener {
             leaving.remove(BufferID(name: channel))
             if let slot = position(of: BufferID(name: channel)) {
                 buffers[slot].isJoined = false
+                buffers[slot].members = []
             }
         case .topicChanged(let channel, let topic):
             buffers[ensureBuffer(named: channel)].topic = topic
+        case .membersChanged(let channel, let members):
+            // Only for a page that is there: the list of a channel whose
+            // page the user removed is of no use, and makes no page.
+            if let slot = position(of: BufferID(name: channel)) {
+                buffers[slot].members = members.map {
+                    Member(nick: $0.nick, prefixes: $0.prefixes)
+                }
+            }
         case .nickChanged(let given):
             nick = given
             if case .registered = phase {
@@ -375,6 +389,8 @@ public final class ConnectionModel: IrcConnectionListener {
             welcomedAt = nil
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
+                // Who is there is not known without a connection.
+                buffers[slot].members = []
             }
             let wait = seconds == 1 ? "1 second" : "\(seconds) seconds"
             // An attempt that failed had no connection to lose.
@@ -390,6 +406,8 @@ public final class ConnectionModel: IrcConnectionListener {
             phase = .disconnected(reason: description)
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
+                // Who is there is not known without a connection.
+                buffers[slot].members = []
             }
             add(.status, "Disconnected: \(description)", to: .server)
         }

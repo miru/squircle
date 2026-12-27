@@ -5,7 +5,8 @@ import SquircleWorkspace
 import SwiftUI
 
 /// The window's content: the saved servers and their pages on the left,
-/// the chosen page on the right, and below it what is said elsewhere.
+/// the chosen page on the right with who is in the channel beside it,
+/// and below them what is said elsewhere.
 public struct RootView: View {
     private let workspace: Workspace
 
@@ -18,6 +19,10 @@ public struct RootView: View {
     @State private var unsent: [Workspace.Place: String] = [:]
     /// Something that went wrong outside any connection.
     @State private var problem: String?
+
+    /// Whether the list of who is in the channel is shown. Kept between
+    /// starts of the app.
+    @AppStorage(MemberPane.shownKey) private var membersShown = true
 
     @Environment(SettingsModel.self) private var settings
 
@@ -35,6 +40,20 @@ public struct RootView: View {
         }
         .navigationTitle(title)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                // Only a channel has people in it.
+                if workspace.selectedSession?.selected.kind == .channel {
+                    Button {
+                        membersShown.toggle()
+                    } label: {
+                        Label(
+                            strings(membersShown ? .membersHide : .membersShow),
+                            systemImage: "person.2"
+                        )
+                    }
+                    .help(strings(membersShown ? .membersHide : .membersShow))
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if let id = workspace.selectedServer, let session = workspace.selectedSession {
                     if session.isActive {
@@ -87,11 +106,17 @@ public struct RootView: View {
         let strings = settings.strings
         if let place = workspace.selection, let session = workspace.sessions[place.server] {
             VStack(spacing: 0) {
-                BufferView(model: session, buffer: session.selected, input: input(at: place))
-                    // A page of its own each time: its scroll position and the
-                    // keyboard focus start afresh.
-                    .id(place)
-                    .frame(minHeight: 140)
+                HStack(spacing: 0) {
+                    BufferView(model: session, buffer: session.selected, input: input(at: place))
+                        // A page of its own each time: its scroll position and
+                        // the keyboard focus start afresh.
+                        .id(place)
+                        .frame(minWidth: 220)
+                    if membersShown, session.selected.kind == .channel {
+                        MemberPane(buffer: session.selected, ownNick: session.ownNick)
+                    }
+                }
+                .frame(minHeight: 140)
                 // Asked first how tall it wants to be; the page takes the rest.
                 ActivityPane(workspace: workspace)
                     .layoutPriority(1)

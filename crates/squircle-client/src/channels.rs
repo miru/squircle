@@ -14,6 +14,15 @@ pub struct Member {
 }
 
 impl Member {
+    /// Someone with this nickname who holds these rank symbols, highest
+    /// first.
+    pub fn new(nick: &str, prefixes: &str) -> Self {
+        Self {
+            nick: nick.to_owned(),
+            prefixes: prefixes.to_owned(),
+        }
+    }
+
     /// The nickname, as the server last wrote it.
     pub fn nick(&self) -> &str {
         &self.nick
@@ -56,6 +65,26 @@ impl Channel {
     /// Everyone in the channel, in alphabetical order of nickname.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         self.members.values()
+    }
+
+    /// Everyone in the channel the way a list of users shows them: those
+    /// of the highest rank first, and in alphabetical order of nickname
+    /// within a rank. `rank_symbols` lists every rank symbol, highest
+    /// first, as [`Isupport::prefix`] gives them; a symbol that is not
+    /// among them counts as no rank.
+    pub fn members_by_rank(&self, rank_symbols: &str) -> Vec<&Member> {
+        let rank = |member: &Member| {
+            member
+                .prefixes
+                .chars()
+                .filter_map(|held| rank_symbols.chars().position(|known| known == held))
+                .min()
+                .unwrap_or(usize::MAX)
+        };
+        let mut members: Vec<&Member> = self.members.values().collect();
+        // Stable: the alphabetical order is kept within a rank.
+        members.sort_by_key(|member| rank(member));
+        members
     }
 
     /// How many people are in the channel.
@@ -560,6 +589,44 @@ mod tests {
         // The end of a list that never started changes nothing either.
         assert_eq!(fixture.feed(":srv 366 alice #rust :End"), []);
         assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn lists_members_highest_rank_first_then_by_name() {
+        let mut fixture = Fixture::with_isupport(&["PREFIX=(qaohv)~&@%+"]);
+        fixture.feed(":alice!a@host JOIN #rust");
+        fixture.feed(":srv 353 alice = #rust :zed +Yuki @+bob alice %dave ~carol @Adam &eve");
+        fixture.feed(":srv 366 alice #rust :End of /NAMES list.");
+
+        let listed: Vec<String> = fixture
+            .channels
+            .get("#rust")
+            .unwrap()
+            .members_by_rank("~&@%+")
+            .iter()
+            .map(|member| format!("{}{}", member.prefixes(), member.nick()))
+            .collect();
+        // Within a rank, names are in the server's order, whatever their
+        // letter case.
+        assert_eq!(
+            listed,
+            [
+                "~carol", "&eve", "@Adam", "@+bob", "%dave", "+Yuki", "alice", "zed"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rank_the_server_did_not_announce_sorts_with_no_rank() {
+        let mut fixture = Fixture::in_rust();
+        fixture.feed(":bob!b@host MODE #rust +v alice");
+        let channel = fixture.channels.get("#rust").unwrap();
+        let listed: Vec<&str> = channel
+            .members_by_rank("@")
+            .iter()
+            .map(|member| member.nick())
+            .collect();
+        assert_eq!(listed, ["bob", "alice", "carol"]);
     }
 
     #[test]

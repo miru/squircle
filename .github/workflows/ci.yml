@@ -38,5 +38,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - name: Format, lint, test, generate Swift bindings
+      - name: Install cargo-audit and cargo-deny
+        run: cargo install --locked cargo-audit cargo-deny
+      - name: Format, lint, test, generate Swift bindings, audit dependencies
         run: scripts/check.sh

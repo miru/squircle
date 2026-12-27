@@ -6,6 +6,16 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- The checks now audit the dependencies, at the user's request. `scripts/check.sh` runs
+  `cargo audit` and `cargo deny check` after the other steps: a known vulnerability in a
+  crate, a license that `deny.toml` does not list, or a crate from anywhere but crates.io
+  fails the checks. Both tools have to be installed once
+  (`cargo install --locked cargo-audit cargo-deny`); the script says so and stops when
+  one is missing.
+- The first audit found a vulnerability: `time` 0.3.45 (RUSTSEC-2026-0009, a denial of
+  service when parsing dates in the RFC 2822 format). The crate is used only by the tests,
+  to make certificates, and is not part of the app. It is updated to 0.3.55. The fixed
+  versions need Rust 1.88, so the oldest Rust the project supports rises from 1.85 to 1.88.
 - Development moved to the `develop` branch, at the user's request. Working branches start
   from `develop` and pull requests go to `develop`; `main` is for releases only. `develop`
   was created from `main` as it was on this day. How and when releases are made is not

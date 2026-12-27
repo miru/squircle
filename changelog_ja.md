@@ -12,6 +12,9 @@
 
 ## 2026-12-27
 
+- リポジトリが公開されました（ユーザーが公開しました）。GitHub Actions を再開し、
+  プルリクエストごとと、`develop` と `main` へのプッシュごとに `scripts/check.sh` を実行します。
+  リリースのために、`develop` をマージコミットで `main` に入れました。
 - `scripts/build-macos-app.sh` が、アプリの前に Rust のコアも自分でビルドするようにしました
   （`scripts/build-apple-core.sh` を呼びます）。これまでは前回のビルドで残ったコアを使って
   いたため、コアが変わる `git pull` のあとに、Swift 側が知らない名前でコンパイルエラーに

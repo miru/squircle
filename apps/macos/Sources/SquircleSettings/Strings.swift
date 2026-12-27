@@ -1,3 +1,5 @@
+import Foundation
+
 /// A text the app shows.
 public enum TextKey: CaseIterable, Sendable {
     // Connecting.
@@ -124,6 +126,32 @@ public struct Strings: Equatable, Sendable {
         switch language {
         case .english: "Message \(name), or /command"
         case .japanese: "\(name) へのメッセージ、または /コマンド"
+        }
+    }
+
+    /// The name of a day, as written between the lines of two days:
+    /// `Sunday, December 27, 2026` or `2026年12月27日日曜日`.
+    public func dayHeading(for time: Date, calendar: Calendar = .current) -> String {
+        time.formatted(Date.FormatStyle(
+            date: .complete, time: .omitted,
+            locale: locale, calendar: calendar, timeZone: calendar.timeZone
+        ))
+    }
+
+    /// The day and the time to the second, for when the hours and minutes
+    /// beside a line are not enough.
+    public func fullTime(for time: Date, calendar: Calendar = .current) -> String {
+        time.formatted(Date.FormatStyle(
+            date: .complete, time: .standard,
+            locale: locale, calendar: calendar, timeZone: calendar.timeZone
+        ))
+    }
+
+    /// How dates are written in this language.
+    private var locale: Locale {
+        switch language {
+        case .english: Locale(identifier: "en_US")
+        case .japanese: Locale(identifier: "ja_JP")
         }
     }
 

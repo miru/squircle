@@ -1,3 +1,4 @@
+import Foundation
 import SquircleSession
 import SquircleSettings
 import SwiftUI
@@ -18,6 +19,9 @@ struct BufferView: View {
         let chosen = settings.settings
         let colors = ThemeColors(theme: chosen.theme, scheme: scheme)
         let font = chosen.chatSwiftUIFont
+        let strings = settings.strings
+        // The user's own clock and time zone, whatever the server's.
+        let calendar = Calendar.current
         VStack(spacing: 0) {
             if let topic = buffer.topic {
                 Text(topic)
@@ -33,12 +37,27 @@ struct BufferView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: chosen.lineSpacing) {
-                        ForEach(buffer.lines) { line in
-                            LineView(
-                                line: line, font: font, spacing: chosen.lineSpacing,
-                                colors: colors
-                            )
-                            .id(line.id)
+                        ForEach(rows(calendar: calendar)) { row in
+                            VStack(alignment: .leading, spacing: chosen.lineSpacing) {
+                                if row.startsDay {
+                                    DayHeading(
+                                        text: strings.dayHeading(
+                                            for: row.line.time, calendar: calendar
+                                        ),
+                                        colors: colors
+                                    )
+                                }
+                                LineView(
+                                    line: row.line,
+                                    clock: LineTime.clock(row.line.time, calendar: calendar),
+                                    fullTime: strings.fullTime(
+                                        for: row.line.time, calendar: calendar
+                                    ),
+                                    font: font, spacing: chosen.lineSpacing,
+                                    colors: colors
+                                )
+                            }
+                            .id(row.id)
                         }
                     }
                     .padding(8)
@@ -68,6 +87,18 @@ struct BufferView: View {
         .onChange(of: buffer.id) { inputFocused = true }
     }
 
+    /// The lines, each with whether the day is to be named above it.
+    private func rows(calendar: Calendar) -> [Row] {
+        var previous: Date?
+        return buffer.lines.map { line in
+            defer { previous = line.time }
+            return Row(
+                line: line,
+                startsDay: LineTime.startsDay(line.time, after: previous, calendar: calendar)
+            )
+        }
+    }
+
     private var prompt: String {
         switch buffer.kind {
         case .server: settings.strings(.commandPrompt)
@@ -81,20 +112,73 @@ struct BufferView: View {
     }
 }
 
+/// One line as it is listed.
+private struct Row: Identifiable {
+    let line: ChatLine
+    /// Whether it is on another day than the line above it.
+    let startsDay: Bool
+
+    var id: Int { line.id }
+}
+
+/// The name of a day, between the last line of one day and the first of
+/// the next.
+private struct DayHeading: View {
+    let text: String
+    let colors: ThemeColors
+
+    var body: some View {
+        HStack(spacing: 10) {
+            rule
+            Text(text)
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(colors.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
+            rule
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var rule: some View {
+        Rectangle()
+            .fill(colors.secondaryText.opacity(0.3))
+            .frame(height: 1)
+    }
+}
+
 private struct LineView: View {
     let line: ChatLine
+    /// When it was said, as hours and minutes.
+    let clock: String
+    /// The same with the day and the seconds, shown on resting the
+    /// pointer on the time.
+    let fullTime: String
     let font: Font
     /// Extra space between the rows of a line that wraps.
     let spacing: Double
     let colors: ThemeColors
 
     var body: some View {
-        Text(line.text)
-            .font(font)
-            .lineSpacing(spacing)
-            .foregroundStyle(color)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // The time in a column of its own, so that a line that wraps
+        // stays clear of it and the words line up.
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(clock)
+                .font(font)
+                .monospacedDigit()
+                .foregroundStyle(colors.secondaryText.opacity(0.75))
+                .help(fullTime)
+                .accessibilityLabel(fullTime)
+            Text(line.text)
+                .font(font)
+                .lineSpacing(spacing)
+                .foregroundStyle(color)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var color: Color {

@@ -6,6 +6,13 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- Every line of a conversation now shows when it was said, as hours and minutes (`09:05`)
+  to its left, on your Mac's clock and time zone. What a bouncer plays back keeps the time
+  it was first said, when the server gives it (IRCv3 `server-time`); everything else gets
+  the time it arrived. Where the day changes, and at the top of a page, the date is
+  written between the lines, so that yesterday's words cannot be taken for today's. Resting
+  the pointer on a time shows the date and the seconds. There is no setting to hide the
+  times or to change their format yet.
 - In the list of users, those who run the channel now stand out: the symbol of an
   operator (`@`, and `&` and `~` on servers that have them) sits on a filled badge, while
   other ranks show the symbol alone. The title shows how many operators there are, and

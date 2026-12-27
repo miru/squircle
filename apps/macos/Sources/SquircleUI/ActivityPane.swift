@@ -1,4 +1,5 @@
 import AppKit
+import SquircleSession
 import SquircleSettings
 import SquircleWorkspace
 import SwiftUI
@@ -188,7 +189,7 @@ private struct ActivityRow: View {
     /// The parts of the line, each in its colour, as one text so that it
     /// wraps as one.
     private var line: AttributedString {
-        var time = AttributedString(Self.clock(entry.time) + "  ")
+        var time = AttributedString(LineTime.clock(entry.time) + "  ")
         time.swiftUI.foregroundColor = colors.secondaryText
         var place = AttributedString(entry.bufferName)
         place.swiftUI.foregroundColor = colors.accent ?? Color.accentColor
@@ -198,15 +199,5 @@ private struct ActivityRow: View {
         var text = AttributedString("  " + entry.text)
         text.swiftUI.foregroundColor = colors.text
         return time + place + server + text
-    }
-
-    /// Hours and minutes on the user's clock, always as `09:05`.
-    private static func clock(_ time: Date) -> String {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
-        func twoDigits(_ value: Int?) -> String {
-            let digits = String(value ?? 0)
-            return digits.count < 2 ? "0" + digits : digits
-        }
-        return twoDigits(parts.hour) + ":" + twoDigits(parts.minute)
     }
 }

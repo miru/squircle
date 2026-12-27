@@ -415,9 +415,10 @@ public final class ConnectionModel: IrcConnectionListener {
 
     private func show(_ message: IrcMessage) {
         guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
+        let sentAt = ServerTime.of(message)
         switch routed.destination {
         case .server:
-            add(routed.kind, routed.text, to: .server)
+            add(routed.kind, routed.text, to: .server, sentAt: sentAt)
         case .buffer(let name):
             let id = BufferID(name: name)
             if leaving.contains(id), position(of: id) == nil {
@@ -425,7 +426,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 return
             }
             let slot = ensureBuffer(named: name)
-            add(routed.kind, routed.text, to: buffers[slot].id)
+            add(routed.kind, routed.text, to: buffers[slot].id, sentAt: sentAt)
             let beingRead = isVisible && buffers[slot].id == selectedID
             if routed.kind == .message, !beingRead {
                 buffers[slot].unread += 1
@@ -435,7 +436,7 @@ public final class ConnectionModel: IrcConnectionListener {
                     buffer: buffers[slot].id,
                     bufferName: buffers[slot].name,
                     text: routed.text,
-                    sentAt: ServerTime.of(message)
+                    sentAt: sentAt
                 ))
             }
             if let onIncomingMessage,
@@ -498,9 +499,18 @@ public final class ConnectionModel: IrcConnectionListener {
         return buffers.count - 1
     }
 
-    private func add(_ kind: ChatLine.Kind, _ text: String, to id: BufferID) {
+    /// - Parameter sentAt: When the server says it was said, if it does.
+    ///   A bouncer that plays back what we missed gives the time of the
+    ///   original.
+    private func add(
+        _ kind: ChatLine.Kind, _ text: String, to id: BufferID, sentAt: Date? = nil
+    ) {
         let slot = position(of: id) ?? 0
-        buffers[slot].lines.append(ChatLine(id: nextLineID, kind: kind, text: text))
+        let arrived = now()
+        // A server whose clock runs ahead does not get to say that
+        // something will be said later.
+        let time = min(sentAt ?? arrived, arrived)
+        buffers[slot].lines.append(ChatLine(id: nextLineID, kind: kind, text: text, time: time))
         nextLineID += 1
         let excess = buffers[slot].lines.count - linesKeptPerBuffer
         if excess > 0 {

@@ -6,6 +6,13 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- What another person or a server sends is now always shown as one line, in the order
+  it was written. Characters that start a new line when shown (such as the Unicode line
+  separator) become a space, and the characters that force a direction of writing on
+  what follows are dropped. Before, a message could be written so that part of it stood
+  on a line of its own and looked like someone else's words. This holds for the lines of
+  a page, topics, the pane of other channels and notifications. Found in the security
+  review before the first release.
 - Three fixes from a security review of the code before the first release:
   - A server that stops reading what the app writes, while it keeps sending, could hold
     the connection for good: nothing more was read, the check for a dead connection did

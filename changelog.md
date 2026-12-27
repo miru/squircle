@@ -4,8 +4,21 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
+## 0.1.0
+
+The first release: everything recorded below. It is released as source code only, for
+macOS; see "Building the macOS app from source" in the [README](README.md). The app is
+not signed with a Developer ID and not notarised.
+
 ## 2026-12-27
 
+- Preparing the first release, 0.1.0, at the user's request. Squircle is now licensed
+  under the Apache License 2.0: the text is in `LICENSE`, and the Rust crates name the
+  license in their manifests. The copyright line reads "The Squircle Authors". The licenses of the dependencies were reviewed against it
+  and none stands in the way (MIT, Apache-2.0, BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0,
+  CDLA-Permissive-2.0). The README starts with how to build the app from source, what is
+  needed for it, and what to expect of an app that is signed for one Mac only. The version
+  was already 0.1.0 in the Rust workspace and in the app's `Info.plist`.
 - Every line of a conversation now shows when it was said, as hours and minutes (`09:05`)
   to its left, on your Mac's clock and time zone. What a bouncer plays back keeps the time
   it was first said, when the server gives it (IRCv3 `server-time`); everything else gets

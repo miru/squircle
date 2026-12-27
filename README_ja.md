@@ -2,7 +2,56 @@
 
 [English](README.md) | 日本語
 
-macOS と Windows のための、軽量で高速な IRC クライアントです。
+軽量で高速な IRC クライアントです。最初に macOS 版を作っており、Windows 版は計画中です。
+
+現在のバージョンは 0.1.0 です。配布はソースコードだけで、ダウンロードしてすぐ使える
+アプリはありません。下の手順で、ご自分の Mac でビルドしてください。Squircle は
+[Apache License 2.0](LICENSE) で公開している自由なソフトウェアです。
+
+## ソースから macOS アプリをビルドする
+
+必要なもの：
+
+- macOS 14 以降の Mac。ビルドして使ったことがあるのは、Apple シリコンの macOS 27.3 です。
+  それより古い macOS と Intel の Mac では試していません。
+- Xcode 26 以降。Command Line Tools だけでは足りず、Xcode 本体が必要です（試したのは
+  Xcode 27.3）。入れたあとに 1 度 Xcode を開いて、初期設定を済ませてください。
+- Rust 1.88 以降。[rustup](https://rustup.rs/) で入れます。
+
+ターミナルで次を実行します。
+
+```sh
+git clone https://github.com/miru/squircle.git
+cd squircle
+scripts/build-apple-core.sh
+scripts/build-macos-app.sh
+open target/Squircle.app
+```
+
+1 つ目のスクリプトが Rust のコアを、2 つ目がアプリ `target/Squircle.app` をビルドします。
+初回は Rust の依存ライブラリをダウンロードするので、数分かかります。アプリを残しておくには、
+「アプリケーション」フォルダにドラッグしてください。
+
+この方法で作ったアプリについて、知っておいていただきたいこと：
+
+- 署名は、ビルドした Mac だけで通用するもの（ad hoc 署名）で、Apple の公証は受けていません。
+  ビルドした Mac では普通に開けます。ほかの Mac にコピーすると macOS が開くのを拒むことがあるので、
+  その Mac でビルドしてください。
+- サーバーのパスワードは macOS のキーチェーンに保存します。ビルドのたびに署名が変わるため、
+  ビルドし直したあとに、キーチェーンを読む許可を macOS がもう一度尋ねることがあります。
+- 更新するには、`git pull` のあと、2 つのスクリプトをもう一度実行します。
+
+## ライセンス
+
+Copyright 2026 The Squircle Authors
+
+Squircle のライセンスは Apache License, Version 2.0 です。[LICENSE](LICENSE) をご覧ください。
+
+アプリは、それぞれのライセンス（MIT、Apache-2.0、BSD-3-Clause、ISC、MPL-2.0、Unicode-3.0、
+CDLA-Permissive-2.0）で公開されているオープンソースの Rust クレートを使ってビルドします。
+`deny.toml` の一覧に無いライセンスの依存が入っていないことを、変更のたびに
+`cargo deny check` で確かめています。どのクレートがどのライセンスかは `cargo deny list` で
+表示できます。
 
 ## 構成
 

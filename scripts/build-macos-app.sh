@@ -3,9 +3,15 @@
 #
 #   target/Squircle.app
 #
-# Run scripts/build-apple-core.sh first. This needs Xcode 26 or later (not
-# only the Command Line Tools): `actool` compiles the Icon Composer file
-# apps/macos/Icon/AppIcon.icon, and older versions cannot read it.
+# It runs scripts/build-apple-core.sh first, every time, so that the Rust core
+# and its Swift bindings always match the sources. When they were left over
+# from before a `git pull`, the Swift code failed to compile with errors about
+# names it could not find. When nothing in the core changed, that step takes
+# a few seconds.
+#
+# This needs Xcode 26 or later (not only the Command Line Tools) and Rust:
+# `actool` compiles the Icon Composer file apps/macos/Icon/AppIcon.icon, and
+# older versions cannot read it.
 #
 # The bundle is signed ad hoc, for this Mac only. It is not notarised and
 # is not meant to be handed to other people.
@@ -17,10 +23,7 @@ target_dir=${CARGO_TARGET_DIR:-"$root/target"}
 work="$target_dir/macos-app"
 bundle="$target_dir/Squircle.app"
 
-if [ ! -d "$app_src/Frameworks/SquircleCoreFFI.xcframework" ]; then
-    echo "The Rust core is missing. Run scripts/build-apple-core.sh first." >&2
-    exit 1
-fi
+"$root/scripts/build-apple-core.sh"
 
 swift build --package-path "$app_src" -c release --product Squircle
 bin=$(swift build --package-path "$app_src" -c release --show-bin-path)

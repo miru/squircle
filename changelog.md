@@ -12,6 +12,11 @@ not signed with a Developer ID and not notarised.
 
 ## 2026-12-27
 
+- `scripts/build-macos-app.sh` now builds the Rust core itself before the app, by running
+  `scripts/build-apple-core.sh`. Before, it used whatever core was left from an earlier
+  build: after a `git pull` that changed the core, the Swift code failed to compile with
+  an error about a name it could not find (the user ran into this). One script is now
+  enough to build the app and to update it.
 - What another person or a server sends is now always shown as one line, in the order
   it was written. Characters that start a new line when shown (such as the Unicode line
   separator) become a space, and the characters that force a direction of writing on

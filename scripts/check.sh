@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs the checks every change to the Rust core must pass: formatting, lints,
 # tests, generating the Swift bindings, and auditing the dependencies (known
-# vulnerabilities, licenses, sources). The project uses no hosted CI
-# service, so whoever makes a change runs this on their own machine before
-# opening a pull request and writes the result into the pull request.
+# vulnerabilities, licenses, sources). Whoever makes a change runs this on
+# their own machine before opening a pull request and writes the result into
+# the pull request; GitHub Actions runs it again for the pull request.
 #
 # Works on Linux and macOS. It does not build or test the macOS app; for that
 # see "The macOS app" in the README.

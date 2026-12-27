@@ -116,12 +116,9 @@ crate); an exception goes into `deny.toml` with its reason, and only after the u
 scripts/check.sh
 ```
 
-The project does not use GitHub Actions while the repository is private: the minutes
-GitHub gives private repositories are limited, and they ran out (2026-12-26). The workflow
-file is kept in `.github/workflows/ci.yml` but starts only by hand; it says at its top how
-to bring the automatic runs back once the repository is public. Until then nothing checks
-a pull request except the person who opens it. The script does not build or test the macOS
-app; do that on a Mac as described below.
+GitHub Actions runs the same script for every pull request and for every push to
+`develop` and `main` (`.github/workflows/ci.yml`). The script does not build or test the
+macOS app, and neither does the workflow; do that on a Mac as described below.
 
 The single steps, if you want only one of them:
 

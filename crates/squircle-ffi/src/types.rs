@@ -8,7 +8,7 @@ use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
 use squircle_proto::{Message, Source, Tag};
 
 /// Where to connect and who to be.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct ConnectionSettings {
     /// Host name or IP address of the server.
     pub host: String,
@@ -71,6 +71,28 @@ impl std::fmt::Debug for Account {
         f.debug_struct("Account")
             .field("name", &self.name)
             .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ConnectionSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionSettings")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("use_tls", &self.use_tls)
+            .field("nick", &self.nick)
+            .field("alt_nicks", &self.alt_nicks)
+            .field("username", &self.username)
+            .field("realname", &self.realname)
+            .field(
+                "server_password",
+                &self.server_password.as_ref().map(|_| "<redacted>"),
+            )
+            .field("account", &self.account)
+            .field("send_encoding", &self.send_encoding)
+            .field("receive_encoding", &self.receive_encoding)
+            .field("reconnect", &self.reconnect)
             .finish()
     }
 }
@@ -676,5 +698,23 @@ mod tests {
             password: "sesame".into(),
         };
         assert!(!format!("{account:?}").contains("sesame"));
+    }
+
+    #[test]
+    fn printing_the_settings_for_diagnostics_hides_the_passwords() {
+        let secret = ConnectionSettings {
+            server_password: Some("hunter2".into()),
+            account: Some(Account {
+                name: "alice".into(),
+                password: "correct horse".into(),
+            }),
+            ..settings()
+        };
+        let printed = format!("{secret:?}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+        assert!(!printed.contains("correct horse"), "{printed}");
+        // What is not secret is still there to read.
+        assert!(printed.contains("irc.example.net"), "{printed}");
+        assert!(printed.contains("alice"), "{printed}");
     }
 }

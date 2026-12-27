@@ -45,7 +45,10 @@ above it:
 
 ## Development
 
-You need Rust 1.85 or later and a C compiler (used to build the TLS cryptography library).
+You need Rust 1.88 or later and a C compiler (used to build the TLS cryptography library).
+The checks also need [cargo-audit](https://crates.io/crates/cargo-audit) and
+[cargo-deny](https://crates.io/crates/cargo-deny); install them once with
+`cargo install --locked cargo-audit cargo-deny`.
 
 Development happens on the `develop` branch: start a working branch from `develop` and
 open the pull request against `develop`. The `main` branch is for releases only and
@@ -53,8 +56,14 @@ receives what is on `develop` when a release is made. Nobody commits to either b
 directly.
 
 Before opening a pull request, run the checks on your own machine and write the result
-into the pull request. One script runs them all: formatting, lints, tests, and generating
-the Swift bindings. It works on Linux and macOS.
+into the pull request. One script runs them all: formatting, lints, tests, generating
+the Swift bindings, and auditing the dependencies. It works on Linux and macOS.
+
+The audit runs `cargo audit` and `cargo deny check`. They fail when a crate in `Cargo.lock`
+has a known vulnerability, when a dependency has a license that `deny.toml` does not list,
+or when a crate comes from anywhere but crates.io. Both fetch the advisory database, so
+this step needs network access. When it fails, fix the cause (usually by updating the
+crate); an exception goes into `deny.toml` with its reason, and only after the user agrees.
 
 ```sh
 scripts/check.sh

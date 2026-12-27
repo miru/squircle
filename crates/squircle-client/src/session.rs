@@ -682,6 +682,41 @@ mod tests {
     }
 
     #[test]
+    fn a_bouncer_that_puts_us_into_a_channel_tells_us_who_the_operators_are() {
+        // What ZNC sends on attaching: the server's parameters, then for
+        // each channel a JOIN of our own, the topic and the names.
+        let mut session = registered();
+        feed(
+            &mut session,
+            ":irc.znc.in 005 alice CHANTYPES=#&!+ PREFIX=(ov)@+ CASEMAPPING=rfc1459 :are supported",
+        );
+        feed(&mut session, ":alice!~a@host.example.jp JOIN :#name:*.jp");
+        feed(
+            &mut session,
+            ":irc.example.jp 353 alice @ #name:*.jp :alice @bob +carol dave ",
+        );
+        assert_eq!(
+            events(
+                &mut session,
+                ":irc.example.jp 366 alice #name:*.jp :End of NAMES list."
+            ),
+            [members_changed(
+                "#name:*.jp",
+                &["@bob", "+carol", "alice", "dave"]
+            )]
+        );
+
+        // Being made an operator ourselves shows as well.
+        assert_eq!(
+            events(&mut session, ":bob!~b@host MODE #name:*.jp +o alice"),
+            [members_changed(
+                "#name:*.jp",
+                &["@alice", "@bob", "+carol", "dave"]
+            )]
+        );
+    }
+
+    #[test]
     fn compares_channel_names_the_way_the_server_does() {
         let mut session = registered();
         feed(&mut session, ":alice!a@host JOIN #a[1]");

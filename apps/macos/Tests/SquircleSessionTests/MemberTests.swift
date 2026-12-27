@@ -27,6 +27,18 @@ private func modelInRustWithOthers() async -> ConnectionModel {
         #expect(Member(nick: "alice").rank == "")
     }
 
+    @Test func operatorsAndThoseAboveThemAreOperators() {
+        #expect(Member(nick: "bob", prefixes: "@").isOperator)
+        #expect(Member(nick: "bob", prefixes: "@+").isOperator)
+        // The founder and the administrators of servers that have them.
+        #expect(Member(nick: "carol", prefixes: "~").isOperator)
+        #expect(Member(nick: "eve", prefixes: "&@").isOperator)
+        // Not those who may only speak, nor half operators, nor the rest.
+        #expect(!Member(nick: "dave", prefixes: "%").isOperator)
+        #expect(!Member(nick: "yuki", prefixes: "+").isOperator)
+        #expect(!Member(nick: "alice").isOperator)
+    }
+
     @Test func aMemberIsKnownByItsNicknameWhateverTheCase() {
         let member = Member(nick: "Alice")
         #expect(member.isKnown(as: "alice"))

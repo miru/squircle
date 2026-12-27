@@ -47,6 +47,11 @@ above it:
 
 You need Rust 1.85 or later and a C compiler (used to build the TLS cryptography library).
 
+Development happens on the `develop` branch: start a working branch from `develop` and
+open the pull request against `develop`. The `main` branch is for releases only and
+receives what is on `develop` when a release is made. Nobody commits to either branch
+directly.
+
 Before opening a pull request, run the checks on your own machine and write the result
 into the pull request. One script runs them all: formatting, lints, tests, and generating
 the Swift bindings. It works on Linux and macOS.

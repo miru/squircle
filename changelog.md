@@ -6,6 +6,10 @@ A record of development. Newest entries first.
 
 ## 2026-12-27
 
+- Development moved to the `develop` branch, at the user's request. Working branches start
+  from `develop` and pull requests go to `develop`; `main` is for releases only. `develop`
+  was created from `main` as it was on this day. How and when releases are made is not
+  decided yet.
 - The macOS app notifies of keywords. Add keywords in the settings (General): when
   somebody else says something that contains one, the app shows a notification and plays a
   sound, also while it is the frontmost app and when "Notify about" is set to nothing. A

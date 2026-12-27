@@ -4,6 +4,7 @@ description = "The API that Squircle's native user interfaces call, exported to 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

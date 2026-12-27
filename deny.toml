@@ -27,7 +27,8 @@ allow = [
 confidence-threshold = 0.8
 
 [licenses.private]
-# The crates of this workspace are not published and have no license yet.
+# The crates of this workspace are under Apache-2.0 (see LICENSE) and are not
+# published to a registry, so they are not checked against the list above.
 ignore = true
 
 [bans]

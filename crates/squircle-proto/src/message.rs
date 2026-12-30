@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::MAX_PARAMS;
 use crate::source::Source;
 use crate::tag::{self, Tag};
 
@@ -67,6 +68,8 @@ pub enum EncodeError {
     /// Some part contains a NUL, CR or LF. A CR or LF in a tag value is
     /// exempt because it is escaped; there is no escape for NUL.
     InvalidCharacter,
+    /// There are more parameters than [`crate::MAX_PARAMS`].
+    TooManyParams,
 }
 
 impl fmt::Display for EncodeError {
@@ -82,6 +85,7 @@ impl fmt::Display for EncodeError {
                 "parameter {index} is empty, contains a space or starts with ':' but is not last"
             ),
             Self::InvalidCharacter => f.write_str("message contains a NUL, CR or LF character"),
+            Self::TooManyParams => write!(f, "message has more than {MAX_PARAMS} parameters"),
         }
     }
 }
@@ -168,8 +172,9 @@ impl Message {
 
     /// Writes the message as one line, without the trailing CR LF.
     ///
-    /// The last parameter gets a leading `:` only when it needs one. Length
-    /// limits are not enforced here; see [`crate::MAX_MESSAGE_BYTES`].
+    /// The last parameter gets a leading `:` only when it needs one. The
+    /// number of parameters is checked; lengths are not, see
+    /// [`crate::MAX_MESSAGE_BYTES`].
     pub fn encode(&self) -> Result<String, EncodeError> {
         let mut out = String::new();
 
@@ -208,6 +213,9 @@ impl Message {
         }
         out.push_str(&self.command);
 
+        if self.params.len() > MAX_PARAMS {
+            return Err(EncodeError::TooManyParams);
+        }
         let last = self.params.len().saturating_sub(1);
         for (index, param) in self.params.iter().enumerate() {
             check_characters(param)?;
@@ -495,5 +503,29 @@ mod tests {
         let mut msg = Message::new("TAGMSG", ["#a"]);
         msg.tags = vec![Tag::new("+x", "a\0b")];
         assert_eq!(msg.encode(), Err(EncodeError::InvalidCharacter));
+    }
+
+    // RFC 2812, 2.3.1: params = *14( SPACE middle ) [ SPACE ":" trailing ]
+    //                         =/ 14( SPACE middle ) [ SPACE [ ":" ] trailing ]
+    #[test]
+    fn refuses_more_parameters_than_a_line_may_have() {
+        let fifteen: Vec<String> = (0..15).map(|n| n.to_string()).collect();
+        assert_eq!(
+            Message::new("MODE", fifteen.clone()).encode().unwrap(),
+            "MODE 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14"
+        );
+        let mut sixteen = fifteen;
+        sixteen.push("15".to_owned());
+        assert_eq!(
+            Message::new("MODE", sixteen).encode(),
+            Err(EncodeError::TooManyParams)
+        );
+    }
+
+    #[test]
+    fn reads_more_parameters_than_a_line_may_have() {
+        // What a server sends is read as it is: the limit is for what we send.
+        let line = format!(":srv 005 me{} :are supported", " A=1".repeat(20));
+        assert_eq!(Message::parse(&line).unwrap().params.len(), 22);
     }
 }

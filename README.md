@@ -43,6 +43,28 @@ Things to know about an app built this way:
   address or port changes.
 - To update, run `git pull` and the script again.
 
+## Commands in the input field
+
+A line that starts with `/` is a command. Where a channel is left out, the channel you are
+reading is meant.
+
+| Command | What it does |
+| --- | --- |
+| `/me <action>` | Says it as an action |
+| `/msg <name> <text>` | Sends it without opening a page |
+| `/query <nickname> [text]` | Opens the conversation with that person |
+| `/topic [#channel] [topic]` | Sets the topic; without one, asks what the topic is |
+| `/part [#channel] [reason]` | Leaves the channel |
+| `/kick [#channel] <nickname> [reason]` | Removes somebody from the channel |
+| `/invite <nickname> [#channel]` | Invites somebody to the channel |
+| `/notice <name> <text>` | Sends a NOTICE |
+| `/away [reason]` | Says you are away; without a reason, says you are back |
+| `/quit [reason]` | Leaves the server |
+| `/quote <line>`, `/raw <line>` | Sends the line to the server exactly as typed |
+
+Any other command (`/join`, `/nick`, `/mode`, `/whois` and so on) goes to the server as typed.
+Start with `//` to say text that itself starts with `/`.
+
 ## License
 
 Copyright 2026 The Squircle Authors

@@ -14,6 +14,16 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- The implementation was compared with the IRC RFCs (1459, 2810 to 2813, 7194), read from
+  the RFC Editor together with their errata (the user's instruction). Three things were
+  put right; the whole comparison is in D42 of `docs/ai/DECISIONS.md` (in Japanese).
+  - Text given to `/topic`, `/part`, `/kick`, `/quit`, `/away` and `/notice` reached the
+    server as its first word only. These are now sent with the parameters RFC 2812 gives
+    them, the text last. A channel that is left out is the one being read. `/invite` is
+    read the same way. This is how other IRC clients work
+  - `/quote` and `/raw` send a line exactly as typed
+  - A line that starts with a prefix (the sender's name) is not sent (RFC 2812, 2.3), nor
+    is one with more than 15 parameters (2.3.1)
 - Over a connection without TLS (not encrypted), a password is not sent until the user
   agrees (the user's decision). Connecting brings up a question, and "Don't Connect"
   leaves the server unconnected. The agreement is saved with the server and not asked for

@@ -278,9 +278,11 @@ the file for a release on GitHub. Uploading it is done by hand.
   home folder, of the sources and of Rust's folders. The build warns when it finds one;
   packing stops.
 - The app is built for the kind of Mac that packs it, Apple silicon or Intel, not both.
-- Not tried on a Mac yet (2026-12-31): the Swift side of removing the paths, and the
-  packing script. The Rust side was checked on Linux: no path of the machine was left in
-  the library.
+- The user ran the script on a Mac with Apple silicon (2026-12-31): it packed the app, and
+  no path of that Mac was in the bundle or the zip file. While linking, Swift's build
+  prints warnings about `.pcm` files it cannot find under `/squircle/…`: they come from
+  the replaced paths, concern only debugging information that is not put into the app,
+  and the build completes.
 
 ### Trying the core by hand
 

@@ -11,7 +11,7 @@ A record of development. Newest entries first.
   out of the program. `scripts/package-macos-app.sh` packs the bundle into a zip file for
   a release and stops when a license text is missing or a path is still inside. This
   prepares for attaching a built app to releases; whether to do so is the user's
-  decision. Not tried on a Mac yet
+  decision. The user ran it on a Mac: the app was packed and no path was inside
 
 ## 0.2.0
 

@@ -40,6 +40,12 @@ public final class ConnectionModel: IrcConnectionListener {
     /// How the server compares names. Names it treats as the same are one
     /// person or channel.
     public private(set) var nameCase: NameCase = .rfc1459
+    /// Whether the user is to be asked about a password they typed: it
+    /// would go out without encryption, and anybody on the way could read
+    /// it. Answer with `answerTypedPassword`.
+    public var asksAboutTypedPassword: Bool { heldPassword != nil }
+    /// What waits for that answer, and the page it was given on.
+    private var heldPassword: (outgoing: Outgoing, page: BufferID)?
     /// Called with everything another person says, in a channel or to us.
     /// Notifications are made from it.
     @ObservationIgnored public var onIncomingMessage: ((IncomingMessage) -> Void)?
@@ -58,6 +64,7 @@ public final class ConnectionModel: IrcConnectionListener {
     @ObservationIgnored private nonisolated let backlog: Backlog
     /// Our nickname: the one asked for, then the one the server gave us.
     @ObservationIgnored private var nick = ""
+    @ObservationIgnored private var isEncrypted = false
     /// The channels to join once the server welcomes us. The first one is
     /// then shown.
     @ObservationIgnored private var channelsToJoin: [String] = []
@@ -274,6 +281,8 @@ public final class ConnectionModel: IrcConnectionListener {
         guard connection == nil else { return }
         phase = .connecting
         nick = settings.nick
+        isEncrypted = settings.useTls
+        heldPassword = nil
         channelsToJoin = channels
         channelToShow = nil
         showsFirstChannel = true
@@ -317,6 +326,9 @@ public final class ConnectionModel: IrcConnectionListener {
     /// page it was given on: our own words are shown there, and what goes
     /// wrong.
     ///
+    /// A password on a connection without encryption is held back until the
+    /// user has agreed; see `asksAboutTypedPassword`.
+    ///
     /// Returns `false` for text that is too long to send, as `submit` does.
     @discardableResult
     public func perform(_ outgoing: Outgoing, on id: BufferID? = nil) -> Bool {
@@ -338,6 +350,30 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.error, "Not connected. Squircle is trying to connect again.", to: page.id)
             return true
         }
+        if !isEncrypted, TypedPassword.isIn(outgoing) {
+            heldPassword = (outgoing, page.id)
+            return true
+        }
+        return carryOut(outgoing, on: page, with: connection)
+    }
+
+    /// Takes the user's answer on sending a typed password without
+    /// encryption. The next one is asked about again.
+    public func answerTypedPassword(send: Bool) {
+        guard let held = heldPassword else { return }
+        heldPassword = nil
+        let page = buffers.first { $0.id == held.page } ?? selected
+        guard send, let connection else {
+            add(.status, "Not sent: the password would have gone out without encryption.", to: page.id)
+            return
+        }
+        carryOut(held.outgoing, on: page, with: connection)
+    }
+
+    @discardableResult
+    private func carryOut(
+        _ outgoing: Outgoing, on page: Buffer, with connection: any ConnectionHandle
+    ) -> Bool {
         do {
             switch outgoing {
             case .raw(let line):
@@ -544,6 +580,7 @@ public final class ConnectionModel: IrcConnectionListener {
             // The connection object stays: the core opens the next
             // connection on it, and goes back into the channels by itself.
             phase = .waitingToReconnect(reason: description)
+            heldPassword = nil
             welcomedAt = nil
             listed = []
             relisting = []
@@ -561,6 +598,7 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.status, "Connecting again", to: .server)
         case .disconnected(_, let description):
             connection = nil
+            heldPassword = nil
             welcomedAt = nil
             leaving = []
             listed = []
@@ -794,22 +832,48 @@ public final class ConnectionModel: IrcConnectionListener {
         channelsToJoin = []
         let showsFirst = showsFirstChannel
         showsFirstChannel = false
-        for channel in channels {
-            askedFor.insert(pageID(for: channel))
+        for names in Self.grouped(channels) {
             do {
                 try connection.send(message: IrcMessage(
                     tags: [],
                     source: nil,
                     command: "JOIN",
-                    params: [channel]
+                    params: [names.joined(separator: ",")]
                 ))
                 if showsFirst, channelToShow == nil {
-                    channelToShow = pageID(for: channel)
+                    channelToShow = names.first.map(pageID(for:))
                 }
             } catch {
-                add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
+                add(
+                    .error,
+                    "Could not join \(names.joined(separator: ", ")): \(String(describing: error))",
+                    to: .server
+                )
             }
         }
+        askedFor.formUnion(channels.map(pageID(for:)))
+    }
+
+    /// Channels to ask for together. A server takes a line about every two
+    /// seconds, and lets one name many channels (RFC 1459, 4.2.1).
+    private static func grouped(_ channels: [String]) -> [[String]] {
+        /// Well inside the 510 bytes a line may have.
+        let room = 400
+        var groups: [[String]] = []
+        var used = room
+        for channel in channels {
+            // One that cannot be right must not take others with it.
+            let isPlain = !channel.isEmpty && !channel.contains(where: \.isWhitespace)
+            let length = channel.utf8.count + 1
+            if isPlain, used + length <= room {
+                groups[groups.count - 1].append(channel)
+                used += length
+            } else {
+                groups.append([channel])
+                used = isPlain ? length : room
+            }
+        }
+        return groups
     }
 
     /// A `JOIN` typed as a command means the user wants those channels

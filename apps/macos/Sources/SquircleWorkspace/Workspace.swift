@@ -37,6 +37,11 @@ public final class Workspace {
     /// yet to send the one without the other. Answer with
     /// `answerPasswordQuestion`.
     public private(set) var passwordQuestions: [UUID] = []
+    /// The server on which a typed password waits for the user's answer,
+    /// if there is one. Answer on its session.
+    public var typedPasswordQuestion: UUID? {
+        servers.profiles.first { sessions[$0.id]?.asksAboutTypedPassword == true }?.id
+    }
     /// What was said lately on every page of every server.
     public let activity = ActivityFeed()
     /// Called with everything another person says on any server, and the

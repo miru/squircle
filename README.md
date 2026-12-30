@@ -40,7 +40,9 @@ Things to know about an app built this way:
   different signature, macOS may ask again for permission to read them after you rebuild.
 - Before a password is sent to a server that is set up without TLS, the app asks. It does
   not connect until you agree. It asks once for each server, and again after the server's
-  address or port changes.
+  address or port changes. A password you type, such as `/msg NickServ identify …`, is
+  held back in the same way, each time. The app recognises only the usual ways of giving
+  one, so do not rely on it: use TLS where the server has it.
 - To update, run `git pull` and the script again.
 
 ## Commands in the input field
@@ -66,7 +68,14 @@ Any other command (`/join`, `/nick`, `/mode`, `/whois` and so on) goes to the se
 Start with `//` to say text that itself starts with `/`.
 
 Text too long for one message is sent as up to five. Longer text is not sent, and stays in
-the input field.
+the input field. When you send a lot at once, the messages after the first five go out one
+every two seconds, so that the server does not throw you out.
+
+### Links
+
+Addresses in messages and topics that start with `http://` or `https://` can be clicked.
+A link leads exactly where its text says; an address that could be mistaken for another one
+is left as plain text. Nothing is loaded before you click.
 
 ### Keys that help with typing
 

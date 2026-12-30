@@ -18,6 +18,8 @@ public struct RootView: View {
     /// What is being typed on each page. Kept apart so that words meant
     /// for one channel are not sent to another after switching pages.
     @State private var unsent: [Workspace.Place: String] = [:]
+    /// What was sent from each page, to go back to with the arrow keys.
+    @State private var histories: [Workspace.Place: InputHistory] = [:]
     /// Something that went wrong outside any connection.
     @State private var problem: String?
 
@@ -137,7 +139,11 @@ public struct RootView: View {
                 HStack(spacing: 0) {
                     BufferView(
                         model: session, buffer: session.selected, desk: desk, place: place,
-                        input: input(at: place)
+                        input: input(at: place),
+                        history: Binding(
+                            get: { histories[place] ?? InputHistory() },
+                            set: { histories[place] = $0 }
+                        )
                     )
                         // A page of its own each time: its scroll position and
                         // the keyboard focus start afresh.
@@ -232,6 +238,7 @@ public struct RootView: View {
         do {
             try workspace.remove(profile.id)
             unsent = unsent.filter { $0.key.server != profile.id }
+            histories = histories.filter { $0.key.server != profile.id }
         } catch {
             problem = String(describing: error)
         }

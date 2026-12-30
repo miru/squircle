@@ -48,6 +48,13 @@ public final class MessageNotifier {
     /// playing.
     public static let shortestGapBetweenSounds: TimeInterval = 3
 
+    /// How many notifications there are at most in `aWhile`. What is
+    /// meant for the user and what is not are counted apart, so that a
+    /// busy channel does not crowd out a private message. The messages
+    /// beyond that are on their pages, as ever.
+    public static let mostInAWhile = 10
+    public static let aWhile: TimeInterval = 10
+
     private let scope: () -> NotificationScope
     private let keywords: () -> [String]
     private let appIsActive: () -> Bool
@@ -56,6 +63,9 @@ public final class MessageNotifier {
     private let post: (MessageNotification) -> Void
     /// When a notification last played its sound.
     private var lastSound: Date?
+    /// When the latest notifications were made: of what was meant for the
+    /// user, and of the rest.
+    private var recent: [Bool: [Date]] = [:]
 
     /// - Parameters:
     ///   - scope: What the user has chosen to be notified about.
@@ -93,8 +103,9 @@ public final class MessageNotifier {
         var notification = Self.notification(
             for: message, on: server, serverName: serverName(server), hasKeyword: hasKeyword
         )
+        let time = now()
+        guard hasRoom(for: notification, at: time) else { return }
         if notification.playsSound {
-            let time = now()
             // A clock that was set back does not silence anything.
             if let lastSound, time >= lastSound,
                time.timeIntervalSince(lastSound) < Self.shortestGapBetweenSounds {
@@ -104,6 +115,19 @@ public final class MessageNotifier {
             }
         }
         post(notification)
+    }
+
+    /// Counts a notification, unless there were too many lately.
+    private func hasRoom(for notification: MessageNotification, at time: Date) -> Bool {
+        let isForUs = notification.playsSound
+        // A clock that was set back does not silence anything.
+        var latest = (recent[isForUs] ?? []).filter {
+            $0 <= time && time.timeIntervalSince($0) < Self.aWhile
+        }
+        defer { recent[isForUs] = latest }
+        guard latest.count < Self.mostInAWhile else { return false }
+        latest.append(time)
+        return true
     }
 
     static func notification(

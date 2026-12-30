@@ -187,7 +187,7 @@ public struct CommandForm: Equatable, Sendable {
 
 /// `value` if it is a single word, and `nil` otherwise. With a space or a
 /// comma in it, it would be more than one parameter or name more than one.
-private func singleWord(_ value: String) -> String? {
+func singleWord(_ value: String) -> String? {
     let value = value.trimmed
     let refused = value.unicodeScalars.contains { scalar in
         scalar == "," || scalar.properties.isWhitespace

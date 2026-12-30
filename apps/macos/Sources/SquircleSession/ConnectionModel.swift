@@ -133,6 +133,15 @@ public final class ConnectionModel: IrcConnectionListener {
         if case .registered(let nick) = phase { nick } else { nil }
     }
 
+    /// Whether a connection is open, being opened, or about to be opened
+    /// again. Disconnecting is what makes sense then, not connecting.
+    public var isActive: Bool {
+        switch phase {
+        case .connecting, .registered, .waitingToReconnect: true
+        case .idle, .disconnected: false
+        }
+    }
+
     /// Whether this member of a channel is us.
     public func isOurs(_ member: Member) -> Bool {
         ownNick.map { member.isKnown(as: $0, rule: nameCase) } ?? false
@@ -301,6 +310,17 @@ public final class ConnectionModel: IrcConnectionListener {
         let page = selected
         let target = page.kind == .server ? "" : page.name
         guard let outgoing = InputParser.parse(input, target: target) else { return true }
+        return perform(outgoing, on: page.id)
+    }
+
+    /// Does what a typed line or a filled-in form asks for. `id` is the
+    /// page it was given on: our own words are shown there, and what goes
+    /// wrong.
+    ///
+    /// Returns `false` for text that is too long to send, as `submit` does.
+    @discardableResult
+    public func perform(_ outgoing: Outgoing, on id: BufferID? = nil) -> Bool {
+        let page = buffers.first { $0.id == id } ?? selected
         guard let connection else {
             add(.error, "Not connected.", to: page.id)
             return true
@@ -565,6 +585,7 @@ public final class ConnectionModel: IrcConnectionListener {
         switch routed.destination {
         case .server:
             add(routed.kind, text, to: .server, sentAt: sentAt)
+            tellOfRefusal(message, text: text)
         case .buffer(let name):
             let id = pageID(for: name)
             if leaving.contains(id), position(of: id) == nil {
@@ -599,6 +620,22 @@ public final class ConnectionModel: IrcConnectionListener {
         }
     }
 
+    /// Shows an error reply also where the user is likely to look for it:
+    /// on the page of the channel or person it is about, or else on the
+    /// page being read. The server's own page has it already.
+    private func tellOfRefusal(_ message: IrcMessage, text: String) {
+        // 400 to 599 are errors (RFC 2812, 5.2). 422 only says that there
+        // is no message of the day, which nobody asked for.
+        guard let number = Int(message.command), (400..<600).contains(number), number != 422,
+              case .registered = phase
+        else { return }
+        let about = message.params.dropFirst().dropLast().lazy
+            .map { self.pageID(for: $0) }
+            .first { $0 != .server && self.position(of: $0) != nil }
+        let id = about ?? selectedID
+        if id != .server { add(.error, text, to: id) }
+    }
+
     /// Hands what another person said to whoever makes notifications.
     private func tellOfIncoming(_ message: IrcMessage) {
         if let onIncomingMessage,
@@ -628,8 +665,10 @@ public final class ConnectionModel: IrcConnectionListener {
         if fits {
             var members = buffers[slot].members
             if !removed.isEmpty {
-                let gone = Set(removed)
-                members.removeAll { gone.contains($0.nick) }
+                // By their bytes: names that look the same can be written
+                // differently, and are different people to the server.
+                let gone = Set(removed.map { Array($0.utf8) })
+                members.removeAll { gone.contains(Array($0.nick.utf8)) }
             }
             for entry in placed {
                 let index = Int(entry.index)

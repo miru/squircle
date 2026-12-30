@@ -64,6 +64,52 @@ public enum TextKey: CaseIterable, Sendable {
     case membersShow
     case membersHide
     case membersNotJoined
+    // Commands given by menus and forms.
+    case commands
+    case menuServer
+    case menuChannel
+    case menuPeople
+    case commandAction
+    case commandMessage
+    case commandMessageNote
+    case commandQuery
+    case commandNotice
+    case commandWhois
+    case commandWhoisNote
+    case commandTopic
+    case commandTopicNote
+    case commandInvite
+    case commandKick
+    case commandMode
+    case commandModeNote
+    case commandPart
+    case commandPartNote
+    case commandJoin
+    case commandJoinNote
+    case commandNick
+    case commandAway
+    case commandBack
+    case commandQuit
+    case commandRaw
+    case commandRawNote
+    case commandRun
+    case commandTooLong
+    case rank
+    case rankGiveOperator
+    case rankTakeOperator
+    case rankGiveVoice
+    case rankTakeVoice
+    case fieldRecipient
+    case fieldPerson
+    case fieldChannel
+    case fieldModeTarget
+    case fieldNewNick
+    case fieldText
+    case fieldTopic
+    case fieldReason
+    case fieldModes
+    case fieldLine
+    case fieldKey
     // Settings.
     case settingsGeneral
     case settingsAppearance
@@ -350,6 +396,53 @@ public struct Strings: Equatable, Sendable {
         case .membersShow: "Show who is in the channel"
         case .membersHide: "Hide who is in the channel"
         case .membersNotJoined: "You are not in this channel."
+        case .commands: "Commands"
+        case .menuServer: "Server"
+        case .menuChannel: "Channel"
+        case .menuPeople: "Conversation"
+        case .commandAction: "Say as an Action"
+        case .commandMessage: "Send Without Opening a Page"
+        case .commandMessageNote: "What you send is not shown on any page."
+        case .commandQuery: "Open Conversation"
+        case .commandNotice: "Send a Notice"
+        case .commandWhois: "Look Up a User"
+        case .commandWhoisNote: "The answer appears on the server’s page."
+        case .commandTopic: "Change Topic"
+        case .commandTopicNote: "Leave the topic empty to remove it."
+        case .commandInvite: "Invite to Channel"
+        case .commandKick: "Remove From Channel"
+        case .commandMode: "Change Modes"
+        case .commandModeNote:
+            "For a channel, or for yourself with your own nickname. Leave the modes empty to ask what they are now; the answer appears on the server’s page."
+        case .commandPart: "Leave With a Reason"
+        case .commandPartNote: "The page stays in the list."
+        case .commandJoin: "Join Without Saving"
+        case .commandJoinNote: "Joined now and not saved. A channel with a key can be joined here."
+        case .commandNick: "Change Nickname"
+        case .commandAway: "Set Away"
+        case .commandBack: "I’m Back"
+        case .commandQuit: "Disconnect With a Reason"
+        case .commandRaw: "Send a Raw Command"
+        case .commandRawNote:
+            "Sent to the server exactly as written. The answer appears on the server’s page."
+        case .commandRun: "Run"
+        case .commandTooLong: "The text is too long to send. Please shorten it."
+        case .rank: "Rank"
+        case .rankGiveOperator: "Give Operator"
+        case .rankTakeOperator: "Take Operator"
+        case .rankGiveVoice: "Give Voice"
+        case .rankTakeVoice: "Take Voice"
+        case .fieldRecipient: "To"
+        case .fieldPerson: "Nickname"
+        case .fieldChannel: "Channel"
+        case .fieldModeTarget: "Channel or nickname"
+        case .fieldNewNick: "New nickname"
+        case .fieldText: "Text"
+        case .fieldTopic: "Topic"
+        case .fieldReason: "Reason"
+        case .fieldModes: "Modes"
+        case .fieldLine: "Command"
+        case .fieldKey: "Key"
         case .settingsGeneral: "General"
         case .settingsAppearance: "Appearance"
         case .language: "Language"
@@ -464,6 +557,51 @@ public struct Strings: Equatable, Sendable {
         case .membersShow: "チャンネルにいるユーザーを表示"
         case .membersHide: "チャンネルにいるユーザーを隠す"
         case .membersNotJoined: "このチャンネルには入っていません。"
+        case .commands: "コマンド"
+        case .menuServer: "サーバー"
+        case .menuChannel: "チャンネル"
+        case .menuPeople: "会話"
+        case .commandAction: "動作として発言"
+        case .commandMessage: "ページを開かずに送る"
+        case .commandMessageNote: "送った文は、どのページにも表示しません。"
+        case .commandQuery: "会話を開く"
+        case .commandNotice: "お知らせ（NOTICE）を送る"
+        case .commandWhois: "ユーザーの情報を調べる"
+        case .commandWhoisNote: "結果は、サーバーのページに表示されます。"
+        case .commandTopic: "トピックを変更"
+        case .commandTopicNote: "空にすると、トピックを消します。"
+        case .commandInvite: "チャンネルに招待"
+        case .commandKick: "チャンネルから外す"
+        case .commandMode: "モードを変更"
+        case .commandModeNote: "対象はチャンネルか、自分のニックネームです。モードを空にすると今の設定を尋ね、結果はサーバーのページに表示されます。"
+        case .commandPart: "理由を付けて退出"
+        case .commandPartNote: "ページは一覧に残ります。"
+        case .commandJoin: "保存せずに参加"
+        case .commandJoinNote: "今回だけ参加し、サーバーの設定には保存しません。キーの要るチャンネルにも入れます。"
+        case .commandNick: "ニックネームを変更"
+        case .commandAway: "離席にする"
+        case .commandBack: "離席を取り消す"
+        case .commandQuit: "理由を付けて切断"
+        case .commandRaw: "コマンドを直接送る"
+        case .commandRawNote: "書いたとおりにサーバーへ送ります。結果は、サーバーのページに表示されます。"
+        case .commandRun: "実行"
+        case .commandTooLong: "文が長すぎて送れません。短くしてください。"
+        case .rank: "権限"
+        case .rankGiveOperator: "オペレーター（なると）にする"
+        case .rankTakeOperator: "オペレーター（なると）を外す"
+        case .rankGiveVoice: "発言権を与える"
+        case .rankTakeVoice: "発言権を外す"
+        case .fieldRecipient: "宛先"
+        case .fieldPerson: "ニックネーム"
+        case .fieldChannel: "チャンネル"
+        case .fieldModeTarget: "チャンネルか自分の名前"
+        case .fieldNewNick: "新しいニックネーム"
+        case .fieldText: "文"
+        case .fieldTopic: "トピック"
+        case .fieldReason: "理由"
+        case .fieldModes: "モード"
+        case .fieldLine: "コマンド"
+        case .fieldKey: "キー"
         case .settingsGeneral: "一般"
         case .settingsAppearance: "表示"
         case .language: "言語"

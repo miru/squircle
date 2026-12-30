@@ -10,16 +10,24 @@ struct SquircleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     /// The saved servers, read from the user's Library, their passwords
     /// in the keychain, and a connection for each.
-    @State private var workspace = Workspace(
-        servers: ServerList(storage: FileServerStorage.standard(), vault: KeychainVault())
-    )
+    @State private var workspace: Workspace
+    /// Gives the commands chosen in menus.
+    @State private var desk: CommandDesk
     /// What holds for the whole app. Read from the user's defaults.
     @State private var settings = SettingsModel()
+
+    init() {
+        let workspace = Workspace(
+            servers: ServerList(storage: FileServerStorage.standard(), vault: KeychainVault())
+        )
+        _workspace = State(initialValue: workspace)
+        _desk = State(initialValue: CommandDesk(workspace: workspace))
+    }
 
     var body: some Scene {
         // One window for every server.
         Window("Squircle", id: "main") {
-            RootView(workspace: workspace)
+            RootView(desk: desk)
                 .squircleSettings(settings)
                 .task {
                     let workspace = workspace
@@ -27,6 +35,7 @@ struct SquircleApp: App {
                     AppNotifications.shared.start(workspace: workspace, settings: settings)
                 }
         }
+        .commands { SquircleCommands(desk: desk, settings: settings) }
         // Opened from the app menu, or with Command-comma.
         Settings {
             SettingsView()

@@ -68,6 +68,17 @@ Start with `//` to say text that itself starts with `/`.
 Text too long for one message is sent as up to five. Longer text is not sent, and stays in
 the input field.
 
+### Without typing commands
+
+The commands in the table, and `/join`, `/nick`, `/mode` and `/whois`, can also be given from
+menus. A dialog opens for those that need filling in.
+
+- The button to the left of the input field has every command for the page
+- The Server, Channel and Conversation menus in the menu bar
+- Right-click somebody in the list of users to talk to them, send a message or a NOTICE, look
+  them up, change their rank or remove them. Double-click opens the conversation
+- Right-click a server, a channel or a conversation in the list on the left
+
 ## License
 
 Copyright 2026 The Squircle Authors

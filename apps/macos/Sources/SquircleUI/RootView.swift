@@ -9,6 +9,7 @@ import SwiftUI
 /// and below them what is said elsewhere.
 public struct RootView: View {
     private let workspace: Workspace
+    private let desk: CommandDesk
 
     /// The server being added or changed, while its form is open.
     @State private var editing: ServerEditing?
@@ -26,14 +27,15 @@ public struct RootView: View {
 
     @Environment(SettingsModel.self) private var settings
 
-    public init(workspace: Workspace) {
-        self.workspace = workspace
+    public init(desk: CommandDesk) {
+        workspace = desk.workspace
+        self.desk = desk
     }
 
     public var body: some View {
         let strings = settings.strings
         NavigationSplitView {
-            Sidebar(workspace: workspace, edit: edit, delete: { deleting = $0 })
+            Sidebar(workspace: workspace, desk: desk, edit: edit, delete: { deleting = $0 })
                 .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 340)
         } detail: {
             detail
@@ -70,6 +72,12 @@ public struct RootView: View {
                 hasSavedPassword: request.hasSavedPassword,
                 save: save
             )
+            .environment(settings)
+        }
+        .sheet(item: Binding(get: { desk.request }, set: { desk.request = $0 })) { request in
+            CommandSheet(form: request.form) { outgoing in
+                desk.perform(outgoing, kind: request.form.kind, at: request.place)
+            }
             .environment(settings)
         }
         .confirmationDialog(
@@ -127,13 +135,19 @@ public struct RootView: View {
         if let place = workspace.selection, let session = workspace.sessions[place.server] {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    BufferView(model: session, buffer: session.selected, input: input(at: place))
+                    BufferView(
+                        model: session, buffer: session.selected, desk: desk, place: place,
+                        input: input(at: place)
+                    )
                         // A page of its own each time: its scroll position and
                         // the keyboard focus start afresh.
                         .id(place)
                         .frame(minWidth: 220)
                     if membersShown, session.selected.kind == .channel {
-                        MemberPane(buffer: session.selected, isOwn: session.isOurs)
+                        MemberPane(
+                            buffer: session.selected, isOwn: session.isOurs,
+                            desk: desk, place: place
+                        )
                     }
                 }
                 .frame(minHeight: 140)
@@ -229,15 +243,4 @@ struct ServerEditing: Identifiable {
     let id = UUID()
     let draft: ServerDraft
     let hasSavedPassword: Bool
-}
-
-extension ConnectionModel {
-    /// Whether a connection is open, being opened, or about to be opened
-    /// again. Disconnecting is what makes sense then, not connecting.
-    var isActive: Bool {
-        switch phase {
-        case .connecting, .registered, .waitingToReconnect: true
-        case .idle, .disconnected: false
-        }
-    }
 }

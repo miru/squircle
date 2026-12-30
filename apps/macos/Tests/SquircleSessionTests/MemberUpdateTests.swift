@@ -138,4 +138,20 @@ private func settle(_ model: ConnectionModel) async {
         #expect(names(model) == ["alice", "bob"])
         #expect(!fake.messages.contains { $0.hasPrefix("NAMES") })
     }
+
+    /// The same letter can be written as one character or as two, and the
+    /// server takes them for different people. Swift's strings do not.
+    @Test func onlyThePersonWhoLeftIsTakenOut() async {
+        let (model, _) = await modelInRustWithOthers()
+        model.onEvent(event: .membersUpdated(
+            channel: "#rust", removed: [], placed: [placed(3, "ren\u{E9}"), placed(4, "rene\u{301}")]
+        ))
+        model.onEvent(event: .membersUpdated(
+            channel: "#rust", removed: ["rene\u{301}"], placed: []
+        ))
+        await settle(model)
+        #expect(model.buffer(named: "#rust")?.members.map { Array($0.nick.utf8) }.last
+            == Array("ren\u{E9}".utf8))
+        #expect(names(model).count == 4)
+    }
 }

@@ -1,12 +1,15 @@
 import Foundation
 import SquircleSession
 import SquircleSettings
+import SquircleWorkspace
 import SwiftUI
 
 /// What has been said on one page, and a field to type into.
 struct BufferView: View {
     let model: ConnectionModel
     let buffer: Buffer
+    let desk: CommandDesk
+    let place: Workspace.Place
     /// What is being typed on this page and has not been sent.
     @Binding var input: String
 
@@ -71,12 +74,15 @@ struct BufferView: View {
             // A fresh scroll position for each page.
             .id(buffer.id)
             Divider()
-            TextField(settings.strings(.message), text: $input, prompt: Text(prompt))
-                .textFieldStyle(.roundedBorder)
-                .font(font)
-                .focused($inputFocused)
-                .onSubmit(send)
-                .padding(8)
+            HStack(spacing: 6) {
+                commandMenu
+                TextField(settings.strings(.message), text: $input, prompt: Text(prompt))
+                    .textFieldStyle(.roundedBorder)
+                    .font(font)
+                    .focused($inputFocused)
+                    .onSubmit(send)
+            }
+            .padding(8)
         }
         .background {
             // The theme's colour behind the whole page; the system theme
@@ -104,6 +110,30 @@ struct BufferView: View {
         case .server: settings.strings(.commandPrompt)
         case .channel, .query: settings.strings.messagePrompt(for: buffer.name)
         }
+    }
+
+    /// Every command that can be typed after a slash, for this page.
+    private var commandMenu: some View {
+        Menu {
+            if buffer.kind != .server {
+                CommandItems(desk: desk, kinds: [.action], place: place)
+                Divider()
+            }
+            if buffer.kind == .channel {
+                CommandItems(desk: desk, kinds: CommandKind.forChannels, place: place)
+                Divider()
+            }
+            CommandItems(desk: desk, kinds: CommandKind.forPeople, place: place)
+            Divider()
+            CommandItems(desk: desk, kinds: CommandKind.forServers, place: place)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(settings.strings(.commands))
+        .accessibilityLabel(settings.strings(.commands))
     }
 
     private func send() {

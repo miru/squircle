@@ -128,6 +128,47 @@ private func serverTexts(_ model: ConnectionModel) -> [String] {
         #expect(texts(model, in: "#rust").last == "bob is now known as robert")
     }
 
+    @Test func theConversationFollowsAPersonWhoChangesTheirName() async {
+        let (model, fake) = await modelInRust()
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "hi"))
+        _ = await waitUntil { model.buffer(named: "carol") != nil }
+        model.select(BufferID(name: "carol"))
+        model.onEvent(event: received(from: "carol", "NICK", "caroline"))
+        model.onEvent(event: received(from: "caroline", "PRIVMSG", "alice", "still me"))
+        _ = await waitUntil { texts(model, in: "caroline").count == 3 }
+
+        // One page, under the new name, with everything that was said.
+        #expect(model.buffer(named: "carol") == nil)
+        #expect(texts(model, in: "caroline") == [
+            "<carol> hi", "carol is now known as caroline", "<caroline> still me",
+        ])
+        // It is still the page being read, and what is typed goes to the
+        // new name.
+        #expect(model.selected.name == "caroline")
+        #expect(model.selected.unread == 0)
+        model.submit("hello")
+        #expect(fake.messages.last == "PRIVMSG caroline hello")
+    }
+
+    @Test func aNewNameThatAlreadyHasAPageLeavesBothPages() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "hi"))
+        model.onEvent(event: received(from: "dave", "PRIVMSG", "alice", "hello"))
+        model.onEvent(event: received(from: "carol", "NICK", "dave"))
+        _ = await waitUntil { texts(model, in: "carol").count == 2 }
+        #expect(texts(model, in: "carol") == ["<carol> hi", "carol is now known as dave"])
+        #expect(texts(model, in: "dave") == ["<dave> hello"])
+    }
+
+    @Test func aNameThatChangesOnlyItsLetterCaseKeepsItsPage() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "hi"))
+        model.onEvent(event: received(from: "carol", "NICK", "Carol"))
+        _ = await waitUntil { texts(model, in: "carol").count == 2 }
+        #expect(model.buffer(named: "carol")?.name == "Carol")
+        #expect(model.buffers.count == 3)
+    }
+
     // Colours and other formatting
 
     @Test func formattingCodesAreNotShown() async {

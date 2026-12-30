@@ -14,6 +14,13 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- When the app ends it now tells the servers it is connected to that it is leaving (QUIT).
+  Before, the connections simply broke, which looks like a lost line to everybody else.
+  Ending the app takes up to about 0.4 seconds longer for it.
+- When the person of a conversation changes their nickname, the page of the conversation
+  takes the new name. Before, the page kept the old name and what was said under the new
+  one went to a second page. When the new name already has a page, both stay as they are.
+
 - The core now also limits what a server can make it keep: at most 1,000 channels, and at
   most 25,000 members of one channel. What comes after is not recorded.
 - The queues of events between the core and the screen are limited: 256 events in the

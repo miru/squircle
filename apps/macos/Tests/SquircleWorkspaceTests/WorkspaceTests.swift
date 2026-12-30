@@ -264,6 +264,27 @@ private func makeWorkspace(
         try workspace.removePage(Workspace.Place(server: UUID(), buffer: BufferID(name: "#rust")))
         #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift"])
     }
+
+    @Test func leavingEveryServerQuitsTheOpenConnectionsOnly() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club])
+        // Nothing is open yet.
+        #expect(workspace.disconnectAll() == 0)
+
+        workspace.connect(cafe.id)
+        #expect(workspace.disconnectAll() == 1)
+        #expect(recorder.connections.count == 1)
+        #expect(recorder.connections.first?.quits.count == 1)
+    }
+
+    @Test func aConnectionThatHasEndedIsNotAskedToQuitAgain() async throws {
+        let (workspace, recorder) = try makeWorkspace([cafe])
+        workspace.connect(cafe.id)
+        let session = try #require(workspace.sessions[cafe.id])
+        session.onEvent(event: .disconnected(reason: .quit, description: "quit"))
+        _ = await waitUntil { session.phase == .disconnected(reason: "quit") }
+        #expect(workspace.disconnectAll() == 0)
+        #expect(recorder.connections.first?.quits.isEmpty == true)
+    }
 }
 
 /// Japanese on a server that uses ISO-2022-JP, through everything between

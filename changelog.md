@@ -4,6 +4,15 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
+## After 0.2.0
+
+- The app bundle now contains the license texts of the software it is built from, and the
+  build keeps the paths of the source files (which contain the name of the home folder)
+  out of the program. `scripts/package-macos-app.sh` packs the bundle into a zip file for
+  a release and stops when a license text is missing or a path is still inside. This
+  prepares for attaching a built app to releases; whether to do so is the user's
+  decision. The user ran it on a Mac: the app was packed and no path was inside
+
 ## 0.2.0
 
 What was recorded from 2026-12-30 on, down to the entry for 0.1.0. Released as source code

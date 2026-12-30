@@ -13,8 +13,14 @@
 # `actool` compiles the Icon Composer file apps/macos/Icon/AppIcon.icon, and
 # older versions cannot read it.
 #
-# The bundle is signed ad hoc, for this Mac only. It is not notarised and
-# is not meant to be handed to other people.
+# The bundle is signed ad hoc and is not notarised. On another Mac, macOS
+# refuses to open it until its owner allows it in System Settings. To make
+# the file that is attached to a release, use scripts/package-macos-app.sh.
+#
+# The bundle contains the license texts of the software it is built from
+# (scripts/third-party-notices.sh). The paths of the source files on this
+# Mac are kept out of the program: see scripts/build-apple-core.sh for the
+# Rust side; the Swift side is below.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,12 +31,18 @@ bundle="$target_dir/Squircle.app"
 
 "$root/scripts/build-apple-core.sh"
 
-swift build --package-path "$app_src" -c release --product Squircle
+# Swift, too, would write the paths of the source files into the program.
+swift build --package-path "$app_src" -c release --product Squircle \
+    -Xswiftc -file-prefix-map -Xswiftc "$HOME=/home" \
+    -Xswiftc -file-prefix-map -Xswiftc "$root=/squircle"
 bin=$(swift build --package-path "$app_src" -c release --show-bin-path)
 
 rm -rf "$bundle" "$work"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$work"
 cp "$bin/Squircle" "$bundle/Contents/MacOS/Squircle"
+# The linker leaves a list of the files the program was built from, for a
+# debugger to find them. It is of no use on another Mac. Take it out.
+xcrun strip -S "$bundle/Contents/MacOS/Squircle"
 cp "$app_src/Bundle/Info.plist" "$bundle/Contents/Info.plist"
 
 # macOS 26 and later draw the icon from Assets.car; without it they show
@@ -50,8 +62,17 @@ for made in Assets.car AppIcon.icns; do
     fi
 done
 
+# The licenses: Squircle's own and those of what it contains.
+cp "$root/LICENSE" "$bundle/Contents/Resources/LICENSE"
+"$root/scripts/third-party-notices.sh" "$bundle/Contents/Resources"
+
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
+
+# Say so when a path of this Mac is still in the bundle. The app works all
+# the same, so this does not stop the build; packaging for a release does.
+"$root/scripts/check-macos-app-paths.sh" "$bundle" ||
+    echo "Warning: do not hand this bundle on before that is fixed." >&2
 
 echo "Built: $bundle"
 echo "Open it with: open \"$bundle\""

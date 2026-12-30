@@ -34,8 +34,10 @@ app, drag it into your Applications folder.
 Things to know about an app built this way:
 
 - It is signed ad hoc, for the Mac that built it, and it is not notarised by Apple. It
-  opens normally on that Mac. Copied to another Mac, macOS may refuse to open it; build it
-  there instead.
+  opens normally on that Mac. Copied to another Mac, macOS refuses to open it until its
+  owner allows it under System Settings > Privacy & Security ("Open Anyway").
+- It contains the license texts of the software it is built from, in
+  `Contents/Resources`, and not the paths of the source files on your Mac.
 - Passwords of servers are stored in the macOS keychain. Because every build has a
   different signature, macOS may ask again for permission to read them after you rebuild.
 - Before a password is sent to a server that is set up without TLS, the app asks. It does
@@ -253,6 +255,34 @@ bundle and saw the icon in the Dock on macOS 27.3 with Xcode 27.3 (2026-12-26).
 
 The oldest macOS the app runs on is 14. The same value is passed to the Rust build
 (`MACOSX_DEPLOYMENT_TARGET`); without it the linker warns about every C object in the core.
+
+#### Packing the app to give it to others
+
+```sh
+scripts/package-macos-app.sh
+```
+
+This builds the bundle and writes `target/Squircle-<version>-macos-<arm64 or x86_64>.zip`,
+the file for a release on GitHub. Uploading it is done by hand.
+
+- The licenses of most of the Rust crates in the app ask that their text comes along with
+  the program. `scripts/third-party-notices.sh` copies the license files of every crate
+  that is linked in, each one whole, into `Contents/Resources/THIRD-PARTY-NOTICES.txt`,
+  beside Squircle's own `LICENSE` and the licenses of the Rust standard library. The
+  UniFFI crates (MPL-2.0) come without a license file; their text is kept in
+  `scripts/licenses`. The list also says where the source of each crate is.
+- A compiler writes the paths of the source files into the program. They contain the name
+  of the home folder. The build replaces them (`--remap-path-prefix` for Rust,
+  `-file-prefix-map` for Swift) and removes the linker's list of object files.
+  `scripts/check-macos-app-paths.sh` searches the finished bundle for the paths of the
+  home folder, of the sources and of Rust's folders. The build warns when it finds one;
+  packing stops.
+- The app is built for the kind of Mac that packs it, Apple silicon or Intel, not both.
+- The user ran the script on a Mac with Apple silicon (2026-12-31): it packed the app, and
+  no path of that Mac was in the bundle or the zip file. While linking, Swift's build
+  prints warnings about `.pcm` files it cannot find under `/squircle/…`: they come from
+  the replaced paths, concern only debugging information that is not put into the app,
+  and the build completes.
 
 ### Trying the core by hand
 

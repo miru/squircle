@@ -52,6 +52,7 @@ public final class ConnectionModel: IrcConnectionListener {
     @ObservationIgnored private var connection: (any ConnectionHandle)?
     @ObservationIgnored private var pump: Task<Void, Never>?
     @ObservationIgnored private nonisolated let events: AsyncStream<ConnectionEvent>.Continuation
+    @ObservationIgnored private nonisolated let backlog: Backlog
     /// Our nickname: the one asked for, then the one the server gave us.
     @ObservationIgnored private var nick = ""
     /// The channels to join once the server welcomes us. The first one is
@@ -65,6 +66,10 @@ public final class ConnectionModel: IrcConnectionListener {
     /// seen to leave yet. Nothing makes a page for them again, and should
     /// we find ourselves back in one, we leave it.
     @ObservationIgnored private var leaving: Set<BufferID> = []
+    /// Channels the user asked to be in on this connection: the saved ones
+    /// and those of a typed `JOIN`. They get a page however many pages
+    /// there are.
+    @ObservationIgnored private var askedFor: Set<BufferID> = []
     @ObservationIgnored private var nextLineID = 0
     @ObservationIgnored private let now: @Sendable () -> Date
     /// When the server welcomed us on the connection that is open now.
@@ -79,6 +84,11 @@ public final class ConnectionModel: IrcConnectionListener {
     ///     on the server's page instead, so that messages under endless
     ///     new names do not make pages without end. The user can still
     ///     open more.
+    ///   - eventsWaiting: How many events from the core may wait to be
+    ///     shown. While that many wait, the core's thread is held, and the
+    ///     core in turn stops reading from the server, so that a server
+    ///     that talks faster than the screen keeps up cannot fill the
+    ///     memory.
     ///   - now: The time. Tests pass a clock of their own.
     public init(
         open: @escaping ConnectionOpener = { settings, listener in
@@ -86,6 +96,7 @@ public final class ConnectionModel: IrcConnectionListener {
         },
         linesKeptPerBuffer: Int = 5000,
         pagesKept: Int = 500,
+        eventsWaiting: Int = 256,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.open = open
@@ -94,9 +105,12 @@ public final class ConnectionModel: IrcConnectionListener {
         self.pagesKept = max(1, pagesKept)
         let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
         events = continuation
+        let backlog = Backlog(limit: max(1, eventsWaiting))
+        self.backlog = backlog
         pump = Task { [weak self] in
             for await event in stream {
                 self?.apply(event)
+                backlog.taken()
             }
         }
     }
@@ -234,6 +248,7 @@ public final class ConnectionModel: IrcConnectionListener {
         channelToShow = nil
         showsFirstChannel = true
         leaving = []
+        askedFor = []
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
         do {
@@ -346,7 +361,9 @@ public final class ConnectionModel: IrcConnectionListener {
     }
 
     // IrcConnectionListener. Called from a thread of the core.
+    // While too many events wait to be shown, this holds that thread.
     public nonisolated func onEvent(event: ConnectionEvent) {
+        backlog.waitForRoom()
         events.yield(event)
     }
 
@@ -402,6 +419,15 @@ public final class ConnectionModel: IrcConnectionListener {
                 ))
                 return
             }
+            if !hasRoom(forPageOf: channel) {
+                // A server can put us into channels without being asked.
+                add(
+                    .status,
+                    "Joined \(channel). There are too many pages to show it on one.",
+                    to: .server
+                )
+                return
+            }
             let slot = ensureBuffer(named: channel)
             buffers[slot].isJoined = true
             if buffers[slot].id == channelToShow {
@@ -415,6 +441,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 buffers[slot].members = []
             }
         case .topicChanged(let channel, let topic):
+            guard hasRoom(forPageOf: channel) else { return }
             buffers[ensureBuffer(named: channel)].topic = topic.map(IncomingMessage.plain)
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
@@ -477,7 +504,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 // Said in a channel whose page the user has just removed.
                 return
             }
-            if position(of: id) == nil, buffers.count >= pagesKept {
+            if !hasRoom(forPageOf: name) {
                 // No more pages are made for what the network sends. A
                 // person's name already stands in the line.
                 let place = MessageRouter.isChannel(name) ? "[\(name)] " : ""
@@ -559,6 +586,7 @@ public final class ConnectionModel: IrcConnectionListener {
         let showsFirst = showsFirstChannel
         showsFirstChannel = false
         for channel in channels {
+            askedFor.insert(BufferID(name: channel))
             do {
                 try connection.send(message: IrcMessage(
                     tags: [],
@@ -582,7 +610,16 @@ public final class ConnectionModel: IrcConnectionListener {
         guard words.count >= 2, words[0].uppercased() == "JOIN" else { return }
         for name in words[1].split(separator: ",") {
             leaving.remove(BufferID(name: String(name)))
+            askedFor.insert(BufferID(name: String(name)))
         }
+    }
+
+    /// Whether something from the network may be shown on the page of
+    /// this channel or person: the page is there, or the user asked for
+    /// the channel, or there are not too many pages yet.
+    private func hasRoom(forPageOf name: String) -> Bool {
+        let id = BufferID(name: name)
+        return position(of: id) != nil || askedFor.contains(id) || buffers.count < pagesKept
     }
 
     private func position(of id: BufferID) -> Int? {
@@ -623,5 +660,38 @@ public final class ConnectionModel: IrcConnectionListener {
         if excess > 0 {
             buffers[slot].lines.removeFirst(excess)
         }
+    }
+}
+
+/// Counts the events that wait to be shown, and holds the thread that
+/// brings more while there are too many.
+private final class Backlog: @unchecked Sendable {
+    private let condition = NSCondition()
+    private let limit: Int
+    private var waiting = 0
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    /// Counts one more event, after waiting until there is room for it.
+    /// The main thread is never held: it is the one that makes room.
+    func waitForRoom() {
+        condition.lock()
+        if !Thread.isMainThread {
+            while waiting >= limit {
+                condition.wait()
+            }
+        }
+        waiting += 1
+        condition.unlock()
+    }
+
+    /// Says that an event has been shown.
+    func taken() {
+        condition.lock()
+        waiting -= 1
+        condition.signal()
+        condition.unlock()
     }
 }

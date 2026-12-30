@@ -135,3 +135,28 @@ import Testing
         #expect(model.selected.name == "#a[")
     }
 }
+
+/// A letter with an accent can be written as one character or as two. The
+/// server takes the two for different names; Swift's strings do not.
+@Suite @MainActor struct LookalikeNameTests {
+    private let one = "ren\u{E9}"
+    private let other = "rene\u{301}"
+
+    @Test func peopleWhoseNamesLookTheSameAreToldApart() {
+        #expect(BufferID(name: one) != BufferID(name: other))
+        #expect(Set([BufferID(name: one), BufferID(name: other)]).count == 2)
+        #expect(Member(nick: one).id != Member(nick: other).id)
+    }
+
+    @Test func wordsGoToThePersonChosen() async {
+        let fake = FakeConnection()
+        let model = ConnectionModel(open: { _, _ in fake })
+        model.connect(settings: settings(), joining: [])
+        model.onEvent(event: .registered(nick: "alice"))
+        _ = await waitUntil { model.ownNick == "alice" }
+        model.perform(.query(name: one, text: nil))
+        model.perform(.query(name: other, text: nil))
+        model.submit("secret")
+        #expect(fake.messages.map { Array($0.utf8) } == [Array("PRIVMSG \(other) secret".utf8)])
+    }
+}

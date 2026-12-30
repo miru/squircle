@@ -668,7 +668,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 // By their bytes: names that look the same can be written
                 // differently, and are different people to the server.
                 let gone = Set(removed.map { Array($0.utf8) })
-                members.removeAll { gone.contains(Array($0.nick.utf8)) }
+                members.removeAll { gone.contains($0.id) }
             }
             for entry in placed {
                 let index = Int(entry.index)

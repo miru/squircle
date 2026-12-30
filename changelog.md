@@ -21,8 +21,9 @@ Changes after 0.1.0, not released yet.
   conversation
 - When the server refuses something, its answer is also shown on the page of the channel or
   person it is about, or else on the page being read. It used to be on the server's page only
-- With two people in a channel whose names look the same but are written with different
-  characters, one leaving no longer takes both off the list
+- Two people whose names look the same but are written with different characters are no
+  longer taken for one. One leaving took both off the list of users, and they shared one
+  conversation page, so that words meant for one could go to the other
 - A line that changes the rank of a great many people is handled faster
 - Names are compared by the server's own rule (the user's instruction). As RFC 2812 has it,
   `[` and `{` and a few more are the same letter; when the server names another rule, that

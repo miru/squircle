@@ -14,8 +14,10 @@ public struct Member: Identifiable, Equatable, Sendable {
         self.prefixes = prefixes
     }
 
-    /// A server has one person of a nickname, so it names the member.
-    public var id: String { nick }
+    /// A server has one person of a nickname, so it names the member. By
+    /// its bytes, as the server tells names apart: two that look the same
+    /// can be two people.
+    public var id: [UInt8] { Array(nick.utf8) }
 
     /// The symbol of the highest rank held, to show beside the nickname.
     public var rank: String {

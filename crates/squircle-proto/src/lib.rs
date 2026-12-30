@@ -31,6 +31,11 @@ pub use tag::Tag;
 /// trailing CR LF.
 pub const MAX_MESSAGE_BYTES: usize = 512;
 
+/// Maximum number of parameters in a message we send: fourteen and one
+/// more that may hold spaces (RFC 2812, section 2.3.1). Messages from a
+/// server are read however many they have.
+pub const MAX_PARAMS: usize = 15;
+
 /// Maximum length in bytes of the tag section, including the leading `@` and
 /// the trailing space.
 pub const MAX_TAGS_BYTES: usize = 8191;

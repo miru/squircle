@@ -159,6 +159,17 @@ private func serverTexts(_ model: ConnectionModel) -> [String] {
         #expect(server.contains("[#elsewhere] <erin> three"))
     }
 
+    @Test func whatHasNoPageLeftIsStillToldForNotifications() async {
+        let (model, _) = await modelInRust(pagesKept: 2)
+        var told: [IncomingMessage] = []
+        model.onIncomingMessage = { told.append($0) }
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "are you there?"))
+        _ = await waitUntil { !told.isEmpty }
+        #expect(model.buffer(named: "carol") == nil)
+        #expect(told.map(\.sender) == ["carol"])
+        #expect(told.first?.text == "are you there?")
+    }
+
     @Test func theUserCanStillOpenPagesBeyondTheLimit() async {
         let (model, _) = await modelInRust(pagesKept: 2)
         model.submit("/query bob")

@@ -482,6 +482,9 @@ public final class ConnectionModel: IrcConnectionListener {
                 // person's name already stands in the line.
                 let place = MessageRouter.isChannel(name) ? "[\(name)] " : ""
                 add(routed.kind, place + text, to: .server, sentAt: sentAt)
+                // Still something to notify about: the limit must not be
+                // a way to keep a message from being noticed.
+                tellOfIncoming(message)
                 return
             }
             let slot = ensureBuffer(named: name)
@@ -498,14 +501,19 @@ public final class ConnectionModel: IrcConnectionListener {
                     sentAt: sentAt
                 ))
             }
-            if let onIncomingMessage,
-               let incoming = IncomingMessage(
-                   message,
-                   ownNick: nick,
-                   secondsSinceWelcome: welcomedAt.map { now().timeIntervalSince($0) }
-               ) {
-                onIncomingMessage(incoming)
-            }
+            tellOfIncoming(message)
+        }
+    }
+
+    /// Hands what another person said to whoever makes notifications.
+    private func tellOfIncoming(_ message: IrcMessage) {
+        if let onIncomingMessage,
+           let incoming = IncomingMessage(
+               message,
+               ownNick: nick,
+               secondsSinceWelcome: welcomedAt.map { now().timeIntervalSince($0) }
+           ) {
+            onIncomingMessage(incoming)
         }
     }
 

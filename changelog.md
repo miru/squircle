@@ -10,6 +10,22 @@ The first release: everything recorded below. It is released as source code only
 macOS; see "Building the macOS app from source" in the [README](README.md). The app is
 not signed with a Developer ID and not notarised.
 
+## 2026-12-31
+
+Changes after 0.1.0, not released yet.
+
+- Over a connection without TLS (not encrypted), a password is not sent until the user
+  agrees (the user's decision). Connecting brings up a question, and "Don't Connect"
+  leaves the server unconnected. The agreement is saved with the server and not asked for
+  again; it is asked again after the server's address or port changes. Connecting when the
+  app starts asks as well. The core refuses settings that lack the mark of agreement.
+- The members of a channel now go from the core to the app as changes, not as the whole
+  list on every change (the user agreed to the change of API). The whole list is passed
+  only when the server lists everyone. In a large channel, people coming and going no
+  longer cost work and memory in proportion to its size. Nothing looks different on
+  screen. When a change does not fit the list the app has, the app asks the server for the
+  list again, once (`NAMES`).
+
 ## 2026-12-30
 
 Changes after 0.1.0, not released yet.

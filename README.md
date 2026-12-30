@@ -38,6 +38,9 @@ Things to know about an app built this way:
   there instead.
 - Passwords of servers are stored in the macOS keychain. Because every build has a
   different signature, macOS may ask again for permission to read them after you rebuild.
+- Before a password is sent to a server that is set up without TLS, the app asks. It does
+  not connect until you agree. It asks once for each server, and again after the server's
+  address or port changes.
 - To update, run `git pull` and the script again.
 
 ## License

@@ -70,6 +70,12 @@ public final class ConnectionModel: IrcConnectionListener {
     /// and those of a typed `JOIN`. They get a page however many pages
     /// there are.
     @ObservationIgnored private var askedFor: Set<BufferID> = []
+    /// The channels whose list of members is whole: the server has listed
+    /// everyone, and every change since has been applied.
+    @ObservationIgnored private var listed: Set<BufferID> = []
+    /// The channels whose list the server was asked for again, and has
+    /// not sent yet.
+    @ObservationIgnored private var relisting: Set<BufferID> = []
     @ObservationIgnored private var nextLineID = 0
     @ObservationIgnored private let now: @Sendable () -> Date
     /// When the server welcomed us on the connection that is open now.
@@ -232,6 +238,7 @@ public final class ConnectionModel: IrcConnectionListener {
             }
         }
         buffers.remove(at: slot)
+        listed.remove(id)
         if selectedID == id {
             // The page above it; at the least the server's.
             select(buffers[max(0, slot - 1)].id)
@@ -440,6 +447,8 @@ public final class ConnectionModel: IrcConnectionListener {
             }
         case .channelLeft(let channel):
             leaving.remove(BufferID(name: channel))
+            listed.remove(BufferID(name: channel))
+            relisting.remove(BufferID(name: channel))
             if let slot = position(of: BufferID(name: channel)) {
                 buffers[slot].isJoined = false
                 buffers[slot].members = []
@@ -450,11 +459,18 @@ public final class ConnectionModel: IrcConnectionListener {
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
             // page the user removed is of no use, and makes no page.
-            if let slot = position(of: BufferID(name: channel)) {
+            let id = BufferID(name: channel)
+            relisting.remove(id)
+            if let slot = position(of: id) {
                 buffers[slot].members = members.map {
                     Member(nick: $0.nick, prefixes: $0.prefixes)
                 }
+                listed.insert(id)
+            } else {
+                listed.remove(id)
             }
+        case .membersUpdated(let channel, let removed, let placed):
+            update(membersOf: channel, removed: removed, placed: placed)
         case .nickChanged(let given):
             nick = given
             if case .registered = phase {
@@ -466,6 +482,8 @@ public final class ConnectionModel: IrcConnectionListener {
             // connection on it, and goes back into the channels by itself.
             phase = .waitingToReconnect(reason: description)
             welcomedAt = nil
+            listed = []
+            relisting = []
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
                 // Who is there is not known without a connection.
@@ -482,6 +500,8 @@ public final class ConnectionModel: IrcConnectionListener {
             connection = nil
             welcomedAt = nil
             leaving = []
+            listed = []
+            relisting = []
             phase = .disconnected(reason: description)
             for slot in buffers.indices {
                 buffers[slot].isJoined = false
@@ -546,6 +566,49 @@ public final class ConnectionModel: IrcConnectionListener {
            ) {
             onIncomingMessage(incoming)
         }
+    }
+
+    /// Applies a change to the list of a channel's members: takes out
+    /// `removed`, then puts in `placed`, each at its position.
+    ///
+    /// The change only fits a list that is whole. Where the page has none,
+    /// or the change does not fit it, the list is emptied and the server
+    /// is asked for it again, once.
+    private func update(membersOf channel: String, removed: [String], placed: [PlacedMember]) {
+        let id = BufferID(name: channel)
+        guard let slot = position(of: id) else {
+            listed.remove(id)
+            return
+        }
+        var fits = listed.contains(id)
+        if fits {
+            var members = buffers[slot].members
+            if !removed.isEmpty {
+                let gone = Set(removed)
+                members.removeAll { gone.contains($0.nick) }
+            }
+            for entry in placed {
+                let index = Int(entry.index)
+                guard index <= members.count else {
+                    fits = false
+                    break
+                }
+                members.insert(
+                    Member(nick: entry.member.nick, prefixes: entry.member.prefixes), at: index
+                )
+            }
+            if fits {
+                buffers[slot].members = members
+                return
+            }
+        }
+        listed.remove(id)
+        buffers[slot].members = []
+        guard !relisting.contains(id), case .registered = phase, let connection else { return }
+        relisting.insert(id)
+        _ = try? connection.send(message: IrcMessage(
+            tags: [], source: nil, command: "NAMES", params: [buffers[slot].name]
+        ))
     }
 
     /// Shows that someone left the server or took another name, on the

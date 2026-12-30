@@ -193,6 +193,7 @@ mod tests {
             send_encoding: None,
             receive_encoding: None,
             reconnect: false,
+            allow_password_without_tls: false,
         }
     }
 

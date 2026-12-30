@@ -88,6 +88,26 @@ public struct RootView: View {
             Text(strings(.deleteServerNote))
         }
         .alert(
+            strings.passwordWithoutTlsQuestion(
+                name: workspace.passwordQuestions.first
+                    .flatMap { workspace.servers.profile($0)?.displayName } ?? ""
+            ),
+            isPresented: Binding(
+                get: { !workspace.passwordQuestions.isEmpty },
+                set: { _ in }
+            ),
+            presenting: workspace.passwordQuestions.first
+        ) { id in
+            Button(strings(.sendPasswordAnyway), role: .destructive) {
+                answerPasswordQuestion(for: id, send: true)
+            }
+            Button(strings(.doNotConnect), role: .cancel) {
+                answerPasswordQuestion(for: id, send: false)
+            }
+        } message: { _ in
+            Text(strings(.passwordWithoutTlsNote))
+        }
+        .alert(
             problem ?? "",
             isPresented: Binding(
                 get: { problem != nil },
@@ -176,10 +196,21 @@ public struct RootView: View {
             return nil
         } catch {
             let reason = String(describing: error)
-            let serverSaved = workspace.servers.profile(profile.id) == profile
+            var asSaved = workspace.servers.profile(profile.id)
+            // Not part of the form.
+            asSaved?.allowsUnencryptedLogin = profile.allowsUnencryptedLogin
+            let serverSaved = asSaved == profile
             return serverSaved
                 ? settings.strings.passwordNotSaved(reason: reason)
                 : settings.strings.notSaved(reason: reason)
+        }
+    }
+
+    private func answerPasswordQuestion(for id: UUID, send: Bool) {
+        do {
+            try workspace.answerPasswordQuestion(for: id, send: send)
+        } catch {
+            problem = settings.strings.notSaved(reason: String(describing: error))
         }
     }
 

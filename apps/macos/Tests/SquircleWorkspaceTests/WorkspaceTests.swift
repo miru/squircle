@@ -67,6 +67,9 @@ private func makeWorkspace(
     }
 
     @Test func connectingUsesTheSavedServerAndItsPassword() async throws {
+        // The cafe does not use TLS: the user has agreed to that.
+        var cafe = cafe
+        cafe.allowsUnencryptedLogin = true
         let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "alice/cafe:sesame"])
         workspace.connect(cafe.id)
 
@@ -176,6 +179,9 @@ private func makeWorkspace(
     }
 
     @Test func removingAServerDisconnectsItAndShowsAnother() throws {
+        // The cafe does not use TLS: the user has agreed to that.
+        var cafe = cafe
+        cafe.allowsUnencryptedLogin = true
         let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "sesame"])
         workspace.start()
         workspace.select(Workspace.Place(server: cafe.id))
@@ -263,6 +269,101 @@ private func makeWorkspace(
         try workspace.removePage(Workspace.Place(server: cafe.id))
         try workspace.removePage(Workspace.Place(server: UUID(), buffer: BufferID(name: "#rust")))
         #expect(workspace.servers.profile(cafe.id)?.channels == ["#rust", "#swift"])
+    }
+
+    // A password and no encryption
+
+    @Test func aPasswordIsNotSentWithoutEncryptionBeforeTheUserAgrees() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe, club], passwords: [cafe.id: "sesame"])
+        workspace.connect(cafe.id)
+        // Asked once, however often connecting is tried.
+        workspace.connect(cafe.id)
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.passwordQuestions == [cafe.id])
+        #expect(workspace.sessions[cafe.id]?.phase == .idle)
+        #expect(workspace.servers.profile(cafe.id)?.allowsUnencryptedLogin == false)
+    }
+
+    @Test func agreeingConnectsAndIsRememberedForTheServer() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe], passwords: [cafe.id: "sesame"])
+        workspace.connect(cafe.id)
+        try workspace.answerPasswordQuestion(for: cafe.id, send: true)
+        #expect(workspace.passwordQuestions.isEmpty)
+        #expect(recorder.opened.count == 1)
+        #expect(recorder.opened.first?.serverPassword == "sesame")
+        #expect(recorder.opened.first?.allowPasswordWithoutTls == true)
+        #expect(workspace.servers.profile(cafe.id)?.allowsUnencryptedLogin == true)
+
+        // The next connection does not ask again.
+        workspace.sessions[cafe.id]?.onEvent(event: .disconnected(reason: .quit, description: "quit"))
+        workspace.disconnect(cafe.id)
+    }
+
+    @Test func aServerThatWasAgreedToIsNotAskedAbout() throws {
+        var agreed = cafe
+        agreed.allowsUnencryptedLogin = true
+        let (workspace, recorder) = try makeWorkspace([agreed], passwords: [cafe.id: "sesame"])
+        workspace.connect(cafe.id)
+        #expect(workspace.passwordQuestions.isEmpty)
+        #expect(recorder.opened.first?.allowPasswordWithoutTls == true)
+    }
+
+    @Test func decliningDoesNotConnectAndSaysSo() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe], passwords: [cafe.id: "sesame"])
+        workspace.connect(cafe.id)
+        try workspace.answerPasswordQuestion(for: cafe.id, send: false)
+        #expect(workspace.passwordQuestions.isEmpty)
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.servers.profile(cafe.id)?.allowsUnencryptedLogin == false)
+        let lines = workspace.sessions[cafe.id]?.buffers.first?.lines.map(\.text) ?? []
+        #expect(lines.last == "Not connected: the password would be sent without encryption.")
+        // Asking again is possible.
+        workspace.connect(cafe.id)
+        #expect(workspace.passwordQuestions == [cafe.id])
+    }
+
+    @Test func withoutAPasswordOrWithEncryptionNothingIsAsked() throws {
+        var encrypted = club
+        encrypted.useTls = true
+        let (workspace, recorder) = try makeWorkspace(
+            [cafe, encrypted], passwords: [club.id: "mellon"]
+        )
+        workspace.connect(cafe.id)
+        workspace.connect(club.id)
+        #expect(workspace.passwordQuestions.isEmpty)
+        #expect(recorder.opened.count == 2)
+        #expect(recorder.opened.allSatisfy { !$0.allowPasswordWithoutTls })
+    }
+
+    @Test func connectingAtLaunchAsksToo() throws {
+        let (workspace, recorder) = try makeWorkspace([cafe], passwords: [cafe.id: "sesame"])
+        workspace.start()
+        #expect(recorder.opened.isEmpty)
+        #expect(workspace.passwordQuestions == [cafe.id])
+    }
+
+    @Test func anotherAddressNeedsAgreeingToAgain() throws {
+        var agreed = cafe
+        agreed.allowsUnencryptedLogin = true
+        let (workspace, _) = try makeWorkspace([agreed], passwords: [cafe.id: "sesame"])
+
+        // Something else about the server does not take the agreement back.
+        var renamed = agreed
+        renamed.name = "Corner cafe"
+        try workspace.save(renamed)
+        #expect(workspace.servers.profile(cafe.id)?.allowsUnencryptedLogin == true)
+
+        var moved = renamed
+        moved.host = "irc.example.com"
+        try workspace.save(moved)
+        #expect(workspace.servers.profile(cafe.id)?.allowsUnencryptedLogin == false)
+    }
+
+    @Test func aRemovedServerIsNoLongerAskedAbout() throws {
+        let (workspace, _) = try makeWorkspace([cafe, club], passwords: [cafe.id: "sesame"])
+        workspace.connect(cafe.id)
+        try workspace.remove(cafe.id)
+        #expect(workspace.passwordQuestions.isEmpty)
     }
 
     @Test func leavingEveryServerQuitsTheOpenConnectionsOnly() throws {

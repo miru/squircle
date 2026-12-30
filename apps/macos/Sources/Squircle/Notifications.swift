@@ -19,7 +19,8 @@ final class AppNotifications {
         guard notifier == nil else { return }
         guard let system = SystemNotifications(open: { [weak workspace] server, page in
             NSApplication.shared.activate()
-            workspace?.select(Workspace.Place(server: server, buffer: BufferID(name: page)))
+            guard let session = workspace?.sessions[server] else { return }
+            workspace?.select(Workspace.Place(server: server, buffer: session.pageID(for: page)))
         }) else { return }
         self.system = system
 

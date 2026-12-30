@@ -29,7 +29,9 @@ public enum MessageRouter {
     }
 
     /// Returns `nil` for messages that are not worth a line.
-    public static func route(_ message: IrcMessage, ownNick: String) -> Routed? {
+    public static func route(
+        _ message: IrcMessage, ownNick: String, rule: NameCase = .rfc1459
+    ) -> Routed? {
         let params = message.params
         let command = message.command.uppercased()
 
@@ -40,7 +42,7 @@ public enum MessageRouter {
             return nil
         }
         if let who = message.source?.name,
-           let routed = fromSomeone(who, command, params, ownNick: ownNick) {
+           let routed = fromSomeone(who, command, params, ownNick: ownNick, rule: rule) {
             return routed.line
         }
 
@@ -80,7 +82,8 @@ public enum MessageRouter {
         _ who: String,
         _ command: String,
         _ params: [String],
-        ownNick: String
+        ownNick: String,
+        rule: NameCase
     ) -> Outcome? {
         func inChannel(_ text: String) -> Outcome {
             .show(Routed(destination: .buffer(params[0]), kind: .event, text: text))
@@ -93,7 +96,7 @@ public enum MessageRouter {
             // Said to us, it belongs to the conversation with the sender.
             // Our own words to someone, played back by a bouncer, belong to
             // the conversation with that person.
-            let fromUs = who.lowercased() == ownNick.lowercased()
+            let fromUs = rule.same(who, ownNick)
             let page = isChannel(target) || fromUs ? target : who
             return .show(Routed(destination: .buffer(page), kind: .message, text: text))
         case "NOTICE" where params.count >= 2:

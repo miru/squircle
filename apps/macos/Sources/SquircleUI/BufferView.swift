@@ -107,8 +107,8 @@ struct BufferView: View {
     }
 
     private func send() {
-        model.submit(input)
-        input = ""
+        // Text that is too long to send stays, to be shortened.
+        if model.submit(input) { input = "" }
     }
 }
 

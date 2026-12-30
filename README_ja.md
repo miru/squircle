@@ -63,6 +63,8 @@ open target/Squircle.app
 ほかのコマンド（`/join`、`/nick`、`/mode`、`/whois` など）は、打ったとおりにサーバーへ送ります。
 `//` で始めると、`/` で始まる文を発言できます。
 
+1 行に収まらない長い発言は、5 行までに分けて送ります。それより長いときは送らず、入力欄に残します。
+
 ## ライセンス
 
 Copyright 2026 The Squircle Authors

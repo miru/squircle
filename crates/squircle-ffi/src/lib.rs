@@ -16,7 +16,7 @@ mod types;
 pub use connection::{ConnectionError, IrcConnection, IrcConnectionListener};
 pub use types::{
     Account, AuthFailureReason, ConnectionEvent, ConnectionSettings, DisconnectReason, IrcMessage,
-    IrcSource, IrcTag,
+    IrcSource, IrcTag, NameCase,
 };
 
 uniffi::setup_scaffolding!();

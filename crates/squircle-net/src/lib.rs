@@ -17,6 +17,7 @@ pub mod framing;
 
 mod connect;
 mod link;
+mod split;
 
 pub use connect::{
     BoxedReader, BoxedWriter, ConnectError, ConnectOptions, Connection, Security, connect,
@@ -24,6 +25,7 @@ pub use connect::{
 };
 pub use encoding::TextEncoding;
 pub use link::{Received, Receiver, Rejected, SendError, Sender};
+pub use split::split_text;
 
 /// The TLS library, re-exported for callers of [`connect_with_tls_config`].
 pub use rustls;

@@ -66,6 +66,10 @@ public final class ConnectionModel: IrcConnectionListener {
     /// seen to leave yet. Nothing makes a page for them again, and should
     /// we find ourselves back in one, we leave it.
     @ObservationIgnored private var leaving: Set<BufferID> = []
+    /// Channels the user asked to be in on this connection: the saved ones
+    /// and those of a typed `JOIN`. They get a page however many pages
+    /// there are.
+    @ObservationIgnored private var askedFor: Set<BufferID> = []
     @ObservationIgnored private var nextLineID = 0
     @ObservationIgnored private let now: @Sendable () -> Date
     /// When the server welcomed us on the connection that is open now.
@@ -244,6 +248,7 @@ public final class ConnectionModel: IrcConnectionListener {
         channelToShow = nil
         showsFirstChannel = true
         leaving = []
+        askedFor = []
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
         do {
@@ -414,6 +419,15 @@ public final class ConnectionModel: IrcConnectionListener {
                 ))
                 return
             }
+            if !hasRoom(forPageOf: channel) {
+                // A server can put us into channels without being asked.
+                add(
+                    .status,
+                    "Joined \(channel). There are too many pages to show it on one.",
+                    to: .server
+                )
+                return
+            }
             let slot = ensureBuffer(named: channel)
             buffers[slot].isJoined = true
             if buffers[slot].id == channelToShow {
@@ -427,6 +441,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 buffers[slot].members = []
             }
         case .topicChanged(let channel, let topic):
+            guard hasRoom(forPageOf: channel) else { return }
             buffers[ensureBuffer(named: channel)].topic = topic.map(IncomingMessage.plain)
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
@@ -489,7 +504,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 // Said in a channel whose page the user has just removed.
                 return
             }
-            if position(of: id) == nil, buffers.count >= pagesKept {
+            if !hasRoom(forPageOf: name) {
                 // No more pages are made for what the network sends. A
                 // person's name already stands in the line.
                 let place = MessageRouter.isChannel(name) ? "[\(name)] " : ""
@@ -571,6 +586,7 @@ public final class ConnectionModel: IrcConnectionListener {
         let showsFirst = showsFirstChannel
         showsFirstChannel = false
         for channel in channels {
+            askedFor.insert(BufferID(name: channel))
             do {
                 try connection.send(message: IrcMessage(
                     tags: [],
@@ -594,7 +610,16 @@ public final class ConnectionModel: IrcConnectionListener {
         guard words.count >= 2, words[0].uppercased() == "JOIN" else { return }
         for name in words[1].split(separator: ",") {
             leaving.remove(BufferID(name: String(name)))
+            askedFor.insert(BufferID(name: String(name)))
         }
+    }
+
+    /// Whether something from the network may be shown on the page of
+    /// this channel or person: the page is there, or the user asked for
+    /// the channel, or there are not too many pages yet.
+    private func hasRoom(forPageOf name: String) -> Bool {
+        let id = BufferID(name: name)
+        return position(of: id) != nil || askedFor.contains(id) || buffers.count < pagesKept
     }
 
     private func position(of id: BufferID) -> Int? {

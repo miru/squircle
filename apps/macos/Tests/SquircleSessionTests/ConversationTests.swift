@@ -170,6 +170,36 @@ private func serverTexts(_ model: ConnectionModel) -> [String] {
         #expect(told.first?.text == "are you there?")
     }
 
+    @Test func channelsTheServerPutsUsIntoDoNotMakePagesWithoutEnd() async {
+        // The server's page and #rust: no room for more.
+        let (model, fake) = await modelInRust(pagesKept: 2)
+        model.onEvent(event: .channelJoined(channel: "#forced"))
+        model.onEvent(event: .topicChanged(channel: "#forced", topic: "hello"))
+        model.onEvent(event: .topicChanged(channel: "#other", topic: "hello"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "mark"))
+        _ = await waitUntil { texts(model, in: "#rust").last == "<bob> mark" }
+        #expect(model.buffers.count == 2)
+        #expect(serverTexts(model).last == "Joined #forced. There are too many pages to show it on one.")
+
+        // A channel the user asked for by typing still gets its page.
+        model.submit("/join #go")
+        #expect(fake.lines.last == "join #go")
+        model.onEvent(event: .channelJoined(channel: "#Go"))
+        _ = await waitUntil { model.buffer(named: "#go")?.isJoined == true }
+        #expect(model.buffer(named: "#go")?.isJoined == true)
+    }
+
+    @Test func savedChannelsGetTheirPagesWhateverTheLimit() async {
+        let fake = FakeConnection()
+        let model = ConnectionModel(open: { _, _ in fake }, pagesKept: 1)
+        model.connect(settings: settings(), joining: ["#rust", "#go"])
+        model.onEvent(event: .registered(nick: "alice"))
+        model.onEvent(event: .channelJoined(channel: "#rust"))
+        model.onEvent(event: .channelJoined(channel: "#go"))
+        _ = await waitUntil { model.buffers.count == 3 }
+        #expect(model.buffers.map(\.name) == ["127.0.0.1", "#rust", "#go"])
+    }
+
     @Test func theUserCanStillOpenPagesBeyondTheLimit() async {
         let (model, _) = await modelInRust(pagesKept: 2)
         model.submit("/query bob")

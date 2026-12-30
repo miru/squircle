@@ -7,6 +7,7 @@ import SwiftUI
 /// The saved servers, each followed by the pages of its connection.
 struct Sidebar: View {
     let workspace: Workspace
+    let desk: CommandDesk
     /// Opens the form for a saved server, or for a new one.
     let edit: (ServerProfile?) -> Void
     /// Asks whether to delete a server.
@@ -99,6 +100,10 @@ struct Sidebar: View {
         }
         Button(strings(.addChannel)) { addingChannel = profile }
         Divider()
+        CommandItems(
+            desk: desk, kinds: CommandKind.forServers, place: Workspace.Place(server: profile.id)
+        )
+        Divider()
         Button(strings(.editServer)) { edit(profile) }
         Button(strings(.deleteServer), role: .destructive) { delete(profile) }
     }
@@ -107,6 +112,12 @@ struct Sidebar: View {
     @ViewBuilder
     private func menu(for buffer: Buffer, at place: Workspace.Place) -> some View {
         let strings = settings.strings
+        CommandItems(
+            desk: desk,
+            kinds: buffer.kind == .channel ? CommandKind.forChannels : [.whois, .notice],
+            place: place
+        )
+        Divider()
         Button(strings(buffer.kind == .channel ? .leaveChannel : .closeConversation)) {
             changeChannels { try workspace.removePage(place) }
         }

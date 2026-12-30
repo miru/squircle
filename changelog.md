@@ -14,6 +14,17 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- The commands that start with `/` can be given without typing them (the user's instruction):
+  from the button to the left of the input field, from the Server, Channel and Conversation
+  menus in the menu bar, and by right-clicking in the list on the left and in the list of
+  users. A dialog opens for those that need filling in. Double-clicking a user opens the
+  conversation
+- When the server refuses something, its answer is also shown on the page of the channel or
+  person it is about, or else on the page being read. It used to be on the server's page only
+- Two people whose names look the same but are written with different characters are no
+  longer taken for one. One leaving took both off the list of users, and they shared one
+  conversation page, so that words meant for one could go to the other
+- A line that changes the rank of a great many people is handled faster
 - Names are compared by the server's own rule (the user's instruction). As RFC 2812 has it,
   `[` and `{` and a few more are the same letter; when the server names another rule, that
   one holds. One person no longer ends up with two pages

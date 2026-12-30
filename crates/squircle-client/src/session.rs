@@ -1,5 +1,7 @@
 //! The session state machine.
 
+use std::collections::HashSet;
+
 use squircle_proto::{CaseMapping, Message};
 
 use crate::caps::{self, Capabilities};
@@ -470,10 +472,12 @@ impl Session {
                         .get(&channel)
                         .map(|known| known.members_by_rank(rank_symbols))
                         .unwrap_or_default();
+                    // A line can name thousands of them.
+                    let moved: HashSet<&str> = delta.placed.iter().map(String::as_str).collect();
                     let mut placed: Vec<Placed> = ordered
                         .into_iter()
                         .enumerate()
-                        .filter(|(_, member)| delta.placed.iter().any(|nick| nick == member.nick()))
+                        .filter(|(_, member)| moved.contains(member.nick()))
                         .map(|(index, member)| Placed {
                             index,
                             member: member.clone(),

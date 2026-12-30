@@ -6,7 +6,10 @@ import SquircleCore
 /// Names that the server treats as the same name the same page. Which
 /// those are depends on the server: `ConnectionModel.pageID(for:)` knows.
 public struct BufferID: Hashable, Sendable {
-    private let key: String
+    /// The name as the server compares it. Its bytes and not a string:
+    /// Swift takes an accented letter written as one character and as two
+    /// for the same, and the server does not.
+    private let key: [UInt8]
     /// The name as it was given, to apply another rule to.
     let name: String
 
@@ -15,7 +18,7 @@ public struct BufferID: Hashable, Sendable {
 
     /// The page of a channel or of a conversation with a person.
     public init(name: String, rule: NameCase = .rfc1459) {
-        key = rule.fold(name)
+        key = Array(rule.fold(name).utf8)
         self.name = name
     }
 

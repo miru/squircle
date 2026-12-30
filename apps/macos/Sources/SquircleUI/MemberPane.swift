@@ -1,6 +1,7 @@
 import AppKit
 import SquircleSession
 import SquircleSettings
+import SquircleWorkspace
 import SwiftUI
 
 /// Who is in the channel being read, in a strip to the right of it: those
@@ -9,6 +10,9 @@ struct MemberPane: View {
     let buffer: Buffer
     /// Whether a member is us, to tell our line from the others.
     let isOwn: (Member) -> Bool
+    let desk: CommandDesk
+    /// The channel's page.
+    let place: Workspace.Place
 
     /// Kept between starts of the app, like the size of a window.
     @AppStorage(MemberPane.widthKey) private var width = MemberPane.defaultWidth
@@ -101,6 +105,14 @@ struct MemberPane: View {
                             fontSize: chosen.chatFontSize,
                             colors: colors
                         )
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            desk.give(.query, at: place, person: member.nick)
+                        }
+                        .contextMenu { menu(for: member) }
+                        .accessibilityAction(named: Text(settings.strings(.commandQuery))) {
+                            desk.give(.query, at: place, person: member.nick)
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -108,6 +120,24 @@ struct MemberPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    /// What can be done with somebody in the channel.
+    @ViewBuilder
+    private func menu(for member: Member) -> some View {
+        let strings = settings.strings
+        CommandItems(
+            desk: desk, kinds: CommandKind.forPeople, place: place, person: member.nick
+        )
+        Divider()
+        Menu(strings(.rank)) {
+            ForEach(RankChange.allCases, id: \.self) { change in
+                Button(strings(change.title)) {
+                    desk.change(change, of: member.nick, at: place)
+                }
+            }
+        }
+        CommandItems(desk: desk, kinds: [.kick], place: place, person: member.nick)
     }
 
     /// A strip over the left edge, wider than the line that is drawn, to

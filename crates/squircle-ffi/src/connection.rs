@@ -4,6 +4,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use squircle_engine::{Events, Handle};
+use squircle_net::TextEncoding;
 use squircle_proto::Message;
 use tokio::runtime::Runtime;
 
@@ -65,6 +66,7 @@ impl std::error::Error for ConnectionError {}
 #[derive(Debug, uniffi::Object)]
 pub struct IrcConnection {
     handle: Handle,
+    encoding: TextEncoding,
 }
 
 #[uniffi::export]
@@ -81,12 +83,13 @@ impl IrcConnection {
             .into_parts()
             .map_err(|description| ConnectionError::InvalidSettings { description })?;
 
+        let encoding = options.encoding;
         let (handle, events) = {
             let _runtime = runtime().enter();
             squircle_engine::spawn_with_policy(options, config, policy)
         };
         deliver(events, listener);
-        Ok(Arc::new(Self { handle }))
+        Ok(Arc::new(Self { handle, encoding }))
     }
 
     /// Queues a message for sending. Wait for
@@ -110,6 +113,24 @@ impl IrcConnection {
         self.handle
             .send(message)
             .map_err(|_| ConnectionError::Disconnected)
+    }
+
+    /// Cuts text into pieces that each fit in one `PRIVMSG` to `target`,
+    /// in order. Text that fits comes back as the only piece, and so does
+    /// text that cannot be sent at all: sending it says why.
+    ///
+    /// The pieces fit as others receive them, with our name in front, in
+    /// the encoding this connection sends in. `nick` is our nickname.
+    /// `is_action` says that each piece will be sent as an action
+    /// (`/me`), which takes some room of its own.
+    pub fn split_text(
+        &self,
+        text: String,
+        target: String,
+        nick: String,
+        is_action: bool,
+    ) -> Vec<String> {
+        squircle_net::split_text(&text, &target, &nick, is_action, self.encoding)
     }
 
     /// Leaves the server, with an optional parting message, and stops any
@@ -463,5 +484,22 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn long_text_is_cut_for_the_encoding_of_the_connection() {
+        let text = "あ".repeat(300);
+        let cut = |encoding: Option<&str>| {
+            let mut settings = settings(1);
+            settings.send_encoding = encoding.map(str::to_owned);
+            let connection = IrcConnection::open(settings, collector().0).unwrap();
+            connection.split_text(text.clone(), "#rust".into(), "alice".into(), false)
+        };
+        let utf8 = cut(None);
+        let jis = cut(Some("iso-2022-jp"));
+        assert_eq!(utf8.concat(), text);
+        assert_eq!(jis.concat(), text);
+        // Three bytes a character against two.
+        assert_eq!((utf8.len(), jis.len()), (3, 2));
     }
 }

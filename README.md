@@ -65,6 +65,9 @@ reading is meant.
 Any other command (`/join`, `/nick`, `/mode`, `/whois` and so on) goes to the server as typed.
 Start with `//` to say text that itself starts with `/`.
 
+Text too long for one message is sent as up to five. Longer text is not sent, and stays in
+the input field.
+
 ## License
 
 Copyright 2026 The Squircle Authors

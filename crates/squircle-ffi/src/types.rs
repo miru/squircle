@@ -5,7 +5,7 @@ use std::time::Duration;
 use squircle_client::{AuthFailure, Config, Event, Member, Placed, SaslPlain};
 use squircle_engine::{Disconnect, EngineEvent, Policy, Reconnect};
 use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
-use squircle_proto::{Message, Source, Tag};
+use squircle_proto::{CaseMapping, Message, Source, Tag};
 
 /// Where to connect and who to be.
 #[derive(Clone, uniffi::Record)]
@@ -354,6 +354,12 @@ pub enum ConnectionEvent {
         /// How long until the next attempt, rounded up to whole seconds.
         retry_in_seconds: u32,
     },
+    /// The server said how it compares nicknames and channel names.
+    /// Until it does, [`NameCase::Rfc1459`] holds.
+    NameCaseChanged {
+        /// The rule from now on.
+        rule: NameCase,
+    },
     /// The wait is over and a new connection is being opened. Followed by
     /// [`ConnectionEvent::Connected`] or another
     /// [`ConnectionEvent::ConnectionLost`].
@@ -366,6 +372,28 @@ pub enum ConnectionEvent {
         /// Details in English, for diagnostics.
         description: String,
     },
+}
+
+/// Which letters a server treats as the same in nicknames and channel
+/// names. `A` to `Z` and `a` to `z` are the same in all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NameCase {
+    /// Nothing else.
+    Ascii,
+    /// Also `[]\^` and `{}|~` (RFC 2812, section 2.2). The default.
+    Rfc1459,
+    /// Also `[]\` and `{}|`.
+    Rfc1459Strict,
+}
+
+impl From<CaseMapping> for NameCase {
+    fn from(mapping: CaseMapping) -> Self {
+        match mapping {
+            CaseMapping::Ascii => Self::Ascii,
+            CaseMapping::Rfc1459 => Self::Rfc1459,
+            CaseMapping::Rfc1459Strict => Self::Rfc1459Strict,
+        }
+    }
 }
 
 /// Why logging in failed.
@@ -500,6 +528,9 @@ impl ConnectionEvent {
             Event::Left { channel } => Self::ChannelLeft { channel },
             Event::TopicChanged { channel, topic } => Self::TopicChanged { channel, topic },
             Event::NickChanged { nick } => Self::NickChanged { nick },
+            Event::CaseMappingChanged { mapping } => Self::NameCaseChanged {
+                rule: mapping.into(),
+            },
             Event::MembersChanged { channel, members } => Self::MembersChanged {
                 channel,
                 members: members.into_iter().map(Into::into).collect(),
@@ -858,5 +889,19 @@ mod tests {
         // What is not secret is still there to read.
         assert!(printed.contains("irc.example.net"), "{printed}");
         assert!(printed.contains("alice"), "{printed}");
+    }
+
+    #[test]
+    fn the_rule_for_comparing_names_is_passed_on() {
+        for (mapping, rule) in [
+            (CaseMapping::Ascii, NameCase::Ascii),
+            (CaseMapping::Rfc1459, NameCase::Rfc1459),
+            (CaseMapping::Rfc1459Strict, NameCase::Rfc1459Strict),
+        ] {
+            assert_eq!(
+                ConnectionEvent::from_session(Event::CaseMappingChanged { mapping }),
+                Some(ConnectionEvent::NameCaseChanged { rule })
+            );
+        }
     }
 }

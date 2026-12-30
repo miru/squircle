@@ -7,8 +7,8 @@ import SwiftUI
 /// of the highest rank first, each with the symbol of their rank.
 struct MemberPane: View {
     let buffer: Buffer
-    /// Our own nickname, to tell our line from the others.
-    let ownNick: String?
+    /// Whether a member is us, to tell our line from the others.
+    let isOwn: (Member) -> Bool
 
     /// Kept between starts of the app, like the size of a window.
     @AppStorage(MemberPane.widthKey) private var width = MemberPane.defaultWidth
@@ -95,7 +95,7 @@ struct MemberPane: View {
                     ForEach(buffer.members) { member in
                         MemberRow(
                             member: member,
-                            isOwn: ownNick.map(member.isKnown(as:)) ?? false,
+                            isOwn: isOwn(member),
                             rankName: settings.strings.rankName(member.rank),
                             font: chosen.chatSwiftUIFont,
                             fontSize: chosen.chatFontSize,

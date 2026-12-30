@@ -14,6 +14,13 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- Names are compared by the server's own rule (the user's instruction). As RFC 2812 has it,
+  `[` and `{` and a few more are the same letter; when the server names another rule, that
+  one holds. One person no longer ends up with two pages
+- Text too long for one message is sent as several (the user's instruction), also with
+  `/me`, `/msg` and `/query`. Lengths are counted in the encoding sent to the server, and no
+  character is cut in two. Text that would take more than five is not sent at all and stays
+  in the input field
 - The implementation was compared with the IRC RFCs (1459, 2810 to 2813, 7194), read from
   the RFC Editor together with their errata (the user's instruction). Three things were
   put right; the whole comparison is in D42 of `docs/ai/DECISIONS.md` (in Japanese).

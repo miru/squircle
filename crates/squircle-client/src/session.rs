@@ -1,6 +1,6 @@
 //! The session state machine.
 
-use squircle_proto::Message;
+use squircle_proto::{CaseMapping, Message};
 
 use crate::caps::{self, Capabilities};
 use crate::channels::{Change, Channel, Channels, Member};
@@ -96,6 +96,12 @@ pub enum Event {
         /// Our new nickname.
         nick: String,
     },
+    /// The server said how it compares nicknames and channel names. Until
+    /// it does, the protocol's default holds.
+    CaseMappingChanged {
+        /// The rule from now on.
+        mapping: CaseMapping,
+    },
 }
 
 /// A member and where they stand in the list of their channel.
@@ -152,6 +158,8 @@ pub struct Session {
     nick: String,
     /// How many nicknames have been refused so far.
     nicks_refused: usize,
+    /// The rule for comparing names that was last reported.
+    reported_mapping: Option<CaseMapping>,
     account: Option<String>,
     sasl_response_sent: bool,
     sasl_succeeded: bool,
@@ -168,6 +176,7 @@ impl Session {
             isupport: Isupport::default(),
             channels: Channels::default(),
             nicks_refused: 0,
+            reported_mapping: None,
             account: None,
             sasl_response_sent: false,
             sasl_succeeded: false,
@@ -226,7 +235,7 @@ impl Session {
             "CAP" => self.on_cap(message, &mut actions),
             "AUTHENTICATE" => self.on_authenticate(message, &mut actions),
             "001" => self.on_welcome(message, &mut actions),
-            "005" => self.on_isupport(message),
+            "005" => self.on_isupport(message, &mut actions),
             "900" => self.on_logged_in(message, &mut actions),
             "903" if self.phase == Phase::Authenticating => {
                 self.sasl_succeeded = true;
@@ -402,13 +411,22 @@ impl Session {
         });
     }
 
-    fn on_isupport(&mut self, message: &Message) {
+    fn on_isupport(&mut self, message: &Message, actions: &mut Actions) {
         // 005 <nick> <token>... :are supported by this server
         let end = message.params.len().saturating_sub(1);
         if let Some(tokens) = message.params.get(1..end) {
             self.isupport.apply(tokens.iter().map(String::as_str));
         }
-        self.channels.set_casemapping(self.isupport.casemapping());
+        let mapping = self.isupport.casemapping();
+        self.channels.set_casemapping(mapping);
+
+        // Not reported while the server has not named a rule: it may take
+        // several lines, and the rule may be on a later one.
+        let named = self.isupport.get("CASEMAPPING").is_some() || self.reported_mapping.is_some();
+        if named && self.reported_mapping != Some(mapping) {
+            self.reported_mapping = Some(mapping);
+            actions.events.push(Event::CaseMappingChanged { mapping });
+        }
     }
 
     /// Keeps our nickname and the channels we are in up to date.
@@ -1233,5 +1251,34 @@ mod tests {
             assert_eq!(kept, now, "after {line}");
         }
         assert_eq!(kept.len(), 4);
+    }
+
+    #[test]
+    fn says_how_the_server_compares_names() {
+        let changed = |mapping| vec![Event::CaseMappingChanged { mapping }];
+        let mut session = registered();
+        // A server may take several lines to say what it supports.
+        let line = ":srv 005 alice CHANTYPES=# :are supported";
+        assert_eq!(feed(&mut session, line).1, []);
+        let line = ":srv 005 alice CASEMAPPING=ascii :are supported";
+        assert_eq!(feed(&mut session, line).1, changed(CaseMapping::Ascii));
+        // Said once.
+        assert_eq!(feed(&mut session, line).1, []);
+        // Taken back: the protocol's own rule holds again.
+        let line = ":srv 005 alice -CASEMAPPING :are supported";
+        assert_eq!(feed(&mut session, line).1, changed(CaseMapping::Rfc1459));
+    }
+
+    #[test]
+    fn says_the_usual_mapping_too() {
+        // The user interface may still hold the rule of another server.
+        let mut session = registered();
+        let line = ":srv 005 alice CASEMAPPING=rfc1459 :are supported";
+        assert_eq!(
+            feed(&mut session, line).1,
+            vec![Event::CaseMappingChanged {
+                mapping: CaseMapping::Rfc1459
+            }]
+        );
     }
 }

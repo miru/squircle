@@ -133,7 +133,7 @@ public struct RootView: View {
                         .id(place)
                         .frame(minWidth: 220)
                     if membersShown, session.selected.kind == .channel {
-                        MemberPane(buffer: session.selected, ownNick: session.ownNick)
+                        MemberPane(buffer: session.selected, isOwn: session.isOurs)
                     }
                 }
                 .frame(minHeight: 140)

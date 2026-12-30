@@ -1,3 +1,5 @@
+import SquircleCore
+
 /// Someone in a channel.
 public struct Member: Identifiable, Equatable, Sendable {
     /// The nickname, as the server last wrote it.
@@ -26,9 +28,9 @@ public struct Member: Identifiable, Equatable, Sendable {
         prefixes.contains { "~&@".contains($0) }
     }
 
-    /// Whether this is the person known as `nick`, whatever the letter
-    /// case. The comparison is a plain lower-casing, as for page names.
-    public func isKnown(as nick: String) -> Bool {
-        self.nick.lowercased() == nick.lowercased()
+    /// Whether this is the person known as `nick`, by the server's rule for
+    /// comparing names.
+    public func isKnown(as nick: String, rule: NameCase = .rfc1459) -> Bool {
+        rule.same(self.nick, nick)
     }
 }

@@ -37,6 +37,9 @@ public final class ConnectionModel: IrcConnectionListener {
     /// Whether this connection's pages are on screen. While they are not,
     /// everything said counts as unread, the page being read included.
     public private(set) var isVisible = true
+    /// How the server compares names. Names it treats as the same are one
+    /// person or channel.
+    public private(set) var nameCase: NameCase = .rfc1459
     /// Called with everything another person says, in a channel or to us.
     /// Notifications are made from it.
     @ObservationIgnored public var onIncomingMessage: ((IncomingMessage) -> Void)?
@@ -130,6 +133,11 @@ public final class ConnectionModel: IrcConnectionListener {
         if case .registered(let nick) = phase { nick } else { nil }
     }
 
+    /// Whether this member of a channel is us.
+    public func isOurs(_ member: Member) -> Bool {
+        ownNick.map { member.isKnown(as: $0, rule: nameCase) } ?? false
+    }
+
     /// The page being read.
     public var selected: Buffer {
         buffers.first { $0.id == selectedID } ?? buffers[0]
@@ -137,8 +145,14 @@ public final class ConnectionModel: IrcConnectionListener {
 
     /// The page of this channel or person, whatever the letter case.
     public func buffer(named name: String) -> Buffer? {
-        let id = BufferID(name: name)
+        let id = pageID(for: name)
         return buffers.first { $0.id == id }
+    }
+
+    /// The page of this channel or person, by the server's rule for
+    /// comparing names, whether or not it exists.
+    public func pageID(for name: String) -> BufferID {
+        BufferID(name: name, rule: nameCase)
     }
 
     /// How many things were said on all pages since they were last read.
@@ -201,7 +215,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 add(.error, "Could not join \(name): \(String(describing: error))", to: id)
             }
         case .connecting, .waitingToReconnect:
-            if !channelsToJoin.contains(where: { BufferID(name: $0) == id }) {
+            if !channelsToJoin.contains(where: { pageID(for: $0) == id }) {
                 channelsToJoin.append(name)
             }
         case .idle, .disconnected:
@@ -215,7 +229,7 @@ public final class ConnectionModel: IrcConnectionListener {
         guard id != .server, let slot = position(of: id) else { return }
         let page = buffers[slot]
         if page.kind == .channel, let connection {
-            channelsToJoin.removeAll { BufferID(name: $0) == id }
+            channelsToJoin.removeAll { pageID(for: $0) == id }
             switch phase {
             case .registered where page.isJoined:
                 leaving.insert(id)
@@ -256,6 +270,10 @@ public final class ConnectionModel: IrcConnectionListener {
         showsFirstChannel = true
         leaving = []
         askedFor = []
+        if buffers[0].name != settings.host {
+            // Another server: its rule is not known yet.
+            compareNames(by: .rfc1459)
+        }
         buffers[0].name = settings.host
         add(.status, "Connecting to \(settings.host):\(settings.port)", to: .server)
         do {
@@ -267,15 +285,25 @@ public final class ConnectionModel: IrcConnectionListener {
         }
     }
 
+    /// How many messages a text may be sent as. RFC 1459, section 8.10: a
+    /// server lets five through at once, and may throw out whoever sends
+    /// more.
+    private static let mostPieces = 5
+
     /// Takes a line typed by the user: a command after a slash, or text to
-    /// say on the page being read.
-    public func submit(_ input: String) {
+    /// say on the page being read. Text too long for one message is sent
+    /// as several.
+    ///
+    /// Returns `false` for text that is too long for that as well. Nothing
+    /// of it was sent, and the user will want it back to shorten it.
+    @discardableResult
+    public func submit(_ input: String) -> Bool {
         let page = selected
         let target = page.kind == .server ? "" : page.name
-        guard let outgoing = InputParser.parse(input, target: target) else { return }
+        guard let outgoing = InputParser.parse(input, target: target) else { return true }
         guard let connection else {
             add(.error, "Not connected.", to: page.id)
-            return
+            return true
         }
         if case .waitingToReconnect = phase {
             if case .raw(let line) = outgoing,
@@ -283,12 +311,12 @@ public final class ConnectionModel: IrcConnectionListener {
                 // There is no server to say it to, but what it asks for
                 // can be done: stop trying.
                 connection.quit(reason: nil)
-                return
+                return true
             }
             // The core would only hand it back. Saying so here keeps the
             // words from being shown as said.
             add(.error, "Not connected. Squircle is trying to connect again.", to: page.id)
-            return
+            return true
         }
         do {
             switch outgoing {
@@ -301,21 +329,10 @@ public final class ConnectionModel: IrcConnectionListener {
             case .action(let destination, let text):
                 // The character that ends an action cannot be part of one.
                 let words = text.filter { $0 != "\u{1}" }
-                try connection.send(message: IrcMessage(
-                    tags: [],
-                    source: nil,
-                    command: "PRIVMSG",
-                    params: [destination, "\u{1}ACTION \(words)\u{1}"]
-                ))
-                showSaid("* \(nick) \(words)", on: page.id)
+                try say(words, to: destination, on: page.id, with: connection, asAction: true)
             case .quietMessage(let destination, let text):
                 // Not shown, and no page is made: it can carry a password.
-                try connection.send(message: IrcMessage(
-                    tags: [],
-                    source: nil,
-                    command: "PRIVMSG",
-                    params: [destination, text]
-                ))
+                try say(text, to: destination, on: nil, with: connection)
                 add(.status, "Message sent to \(destination).", to: page.id)
             case .query(let name, let text):
                 let id = buffers[ensureBuffer(named: name)].id
@@ -332,22 +349,46 @@ public final class ConnectionModel: IrcConnectionListener {
                     to: page.id
                 )
             }
+        } catch let error as TooLong {
+            add(
+                .error,
+                "Not sent: the text is too long. It would take \(error.pieces) messages, "
+                    + "and a server takes \(Self.mostPieces) at once.",
+                to: selectedID
+            )
+            return false
         } catch {
             add(.error, "Could not send: \(String(describing: error))", to: selectedID)
         }
+        return true
     }
 
-    /// Says `text` to a channel or person and shows it on a page.
+    /// Text that would take more messages than a server takes at once.
+    private struct TooLong: Error {
+        let pieces: Int
+    }
+
+    /// Says `text` to a channel or person, in as many messages as it
+    /// takes, and shows each on a page, if one is given.
     private func say(
-        _ text: String, to destination: String, on id: BufferID, with connection: any ConnectionHandle
+        _ text: String, to destination: String, on id: BufferID?,
+        with connection: any ConnectionHandle, asAction: Bool = false
     ) throws {
-        try connection.send(message: IrcMessage(
-            tags: [],
-            source: nil,
-            command: "PRIVMSG",
-            params: [destination, text]
-        ))
-        showSaid("<\(nick)> \(text)", on: id)
+        let pieces = connection.splitText(
+            text: text, target: destination, nick: nick, isAction: asAction
+        )
+        guard pieces.count <= Self.mostPieces else { throw TooLong(pieces: pieces.count) }
+        for piece in pieces {
+            try connection.send(message: IrcMessage(
+                tags: [],
+                source: nil,
+                command: "PRIVMSG",
+                params: [destination, asAction ? "\u{1}ACTION \(piece)\u{1}" : piece]
+            ))
+            if let id {
+                showSaid(asAction ? "* \(nick) \(piece)" : "<\(nick)> \(piece)", on: id)
+            }
+        }
     }
 
     /// Shows our own words on a page: the server does not send them back
@@ -419,7 +460,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 add(.error, "Could not send: \(description)", to: .server)
             }
         case .channelJoined(let channel):
-            if leaving.contains(BufferID(name: channel)), buffer(named: channel) == nil {
+            if leaving.contains(pageID(for: channel)), buffer(named: channel) == nil {
                 // The user removed this channel while there was no server
                 // to tell. Now there is.
                 _ = try? connection?.send(message: IrcMessage(
@@ -446,10 +487,10 @@ public final class ConnectionModel: IrcConnectionListener {
                 select(buffers[slot].id)
             }
         case .channelLeft(let channel):
-            leaving.remove(BufferID(name: channel))
-            listed.remove(BufferID(name: channel))
-            relisting.remove(BufferID(name: channel))
-            if let slot = position(of: BufferID(name: channel)) {
+            leaving.remove(pageID(for: channel))
+            listed.remove(pageID(for: channel))
+            relisting.remove(pageID(for: channel))
+            if let slot = position(of: pageID(for: channel)) {
                 buffers[slot].isJoined = false
                 buffers[slot].members = []
             }
@@ -459,7 +500,7 @@ public final class ConnectionModel: IrcConnectionListener {
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
             // page the user removed is of no use, and makes no page.
-            let id = BufferID(name: channel)
+            let id = pageID(for: channel)
             relisting.remove(id)
             if let slot = position(of: id) {
                 buffers[slot].members = members.map {
@@ -477,6 +518,8 @@ public final class ConnectionModel: IrcConnectionListener {
                 phase = .registered(nick: given)
             }
             add(.status, "You are now known as \(given)", to: .server)
+        case .nameCaseChanged(let rule):
+            compareNames(by: rule)
         case .connectionLost(let reason, let description, let seconds):
             // The connection object stays: the core opens the next
             // connection on it, and goes back into the channels by itself.
@@ -515,7 +558,7 @@ public final class ConnectionModel: IrcConnectionListener {
     private func show(_ message: IrcMessage) {
         let sentAt = ServerTime.of(message)
         if showsElsewhere(message, sentAt: sentAt) { return }
-        guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
+        guard let routed = MessageRouter.route(message, ownNick: nick, rule: nameCase) else { return }
         // As the page shows it, which is also how it is told to others:
         // one line, without the codes for colours, bold and the like.
         let text = IncomingMessage.plain(routed.text)
@@ -523,7 +566,7 @@ public final class ConnectionModel: IrcConnectionListener {
         case .server:
             add(routed.kind, text, to: .server, sentAt: sentAt)
         case .buffer(let name):
-            let id = BufferID(name: name)
+            let id = pageID(for: name)
             if leaving.contains(id), position(of: id) == nil {
                 // Said in a channel whose page the user has just removed.
                 return
@@ -562,6 +605,7 @@ public final class ConnectionModel: IrcConnectionListener {
            let incoming = IncomingMessage(
                message,
                ownNick: nick,
+               rule: nameCase,
                secondsSinceWelcome: welcomedAt.map { now().timeIntervalSince($0) }
            ) {
             onIncomingMessage(incoming)
@@ -575,7 +619,7 @@ public final class ConnectionModel: IrcConnectionListener {
     /// or the change does not fit it, the list is emptied and the server
     /// is asked for it again, once.
     private func update(membersOf channel: String, removed: [String], placed: [PlacedMember]) {
-        let id = BufferID(name: channel)
+        let id = pageID(for: channel)
         guard let slot = position(of: id) else {
             listed.remove(id)
             return
@@ -631,11 +675,10 @@ public final class ConnectionModel: IrcConnectionListener {
             text = "\(who) is now known as \(new)"
         }
         let line = IncomingMessage.plain(text)
-        let name = who.lowercased()
-        let conversation = BufferID(name: who)
+        let conversation = pageID(for: who)
         for page in buffers {
             let concerned = switch page.kind {
-            case .channel: page.members.contains { $0.nick.lowercased() == name }
+            case .channel: page.members.contains { $0.isKnown(as: who, rule: nameCase) }
             case .query: page.id == conversation
             case .server: false
             }
@@ -649,12 +692,46 @@ public final class ConnectionModel: IrcConnectionListener {
         return true
     }
 
+    /// Takes on the server's rule for comparing names. Pages that turn out
+    /// to be of the same channel or person become one.
+    private func compareNames(by rule: NameCase) {
+        guard rule != nameCase else { return }
+        nameCase = rule
+        var kept: [Buffer] = []
+        for var page in buffers {
+            page.id = pageID(for: page.id.name)
+            guard let first = kept.firstIndex(where: { $0.id == page.id }) else {
+                kept.append(page)
+                continue
+            }
+            // Lines are numbered in the order they came in.
+            let lines = (kept[first].lines + page.lines).sorted { $0.id < $1.id }
+            kept[first].lines = Array(lines.suffix(linesKeptPerBuffer))
+            kept[first].unread += page.unread
+            if page.isJoined, !kept[first].isJoined {
+                kept[first].isJoined = true
+                kept[first].topic = page.topic
+                kept[first].members = page.members
+            }
+        }
+        buffers = kept
+        func again(_ ids: Set<BufferID>) -> Set<BufferID> {
+            Set(ids.map { pageID(for: $0.name) })
+        }
+        leaving = again(leaving)
+        askedFor = again(askedFor)
+        listed = again(listed)
+        relisting = again(relisting)
+        channelToShow = channelToShow.map { pageID(for: $0.name) }
+        select(pageID(for: selectedID.name))
+    }
+
     /// Gives the page of the conversation with a person their new name,
     /// so that what they say from now on is shown on the same page. When
     /// the new name has a page of its own already, both pages stay.
     private func renameConversation(from old: String, to new: String) {
-        let oldID = BufferID(name: old)
-        let newID = BufferID(name: new)
+        let oldID = pageID(for: old)
+        let newID = pageID(for: new)
         guard let slot = position(of: oldID), buffers[slot].kind == .query,
               !MessageRouter.isChannel(new)
         else { return }
@@ -679,7 +756,7 @@ public final class ConnectionModel: IrcConnectionListener {
         let showsFirst = showsFirstChannel
         showsFirstChannel = false
         for channel in channels {
-            askedFor.insert(BufferID(name: channel))
+            askedFor.insert(pageID(for: channel))
             do {
                 try connection.send(message: IrcMessage(
                     tags: [],
@@ -688,7 +765,7 @@ public final class ConnectionModel: IrcConnectionListener {
                     params: [channel]
                 ))
                 if showsFirst, channelToShow == nil {
-                    channelToShow = BufferID(name: channel)
+                    channelToShow = pageID(for: channel)
                 }
             } catch {
                 add(.error, "Could not join \(channel): \(String(describing: error))", to: .server)
@@ -702,8 +779,8 @@ public final class ConnectionModel: IrcConnectionListener {
         let words = line.split(separator: " ", omittingEmptySubsequences: true)
         guard words.count >= 2, words[0].uppercased() == "JOIN" else { return }
         for name in words[1].split(separator: ",") {
-            leaving.remove(BufferID(name: String(name)))
-            askedFor.insert(BufferID(name: String(name)))
+            leaving.remove(pageID(for: String(name)))
+            askedFor.insert(pageID(for: String(name)))
         }
     }
 
@@ -711,7 +788,7 @@ public final class ConnectionModel: IrcConnectionListener {
     /// this channel or person: the page is there, or the user asked for
     /// the channel, or there are not too many pages yet.
     private func hasRoom(forPageOf name: String) -> Bool {
-        let id = BufferID(name: name)
+        let id = pageID(for: name)
         return position(of: id) != nil || askedFor.contains(id) || buffers.count < pagesKept
     }
 
@@ -722,7 +799,7 @@ public final class ConnectionModel: IrcConnectionListener {
     /// The position of the page for this channel or person, which is made
     /// when it does not exist yet.
     private func ensureBuffer(named name: String) -> Int {
-        let id = BufferID(name: name)
+        let id = pageID(for: name)
         if let existing = position(of: id) {
             return existing
         }

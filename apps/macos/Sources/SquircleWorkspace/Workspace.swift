@@ -171,10 +171,10 @@ public final class Workspace {
         guard let name = ChannelName.normalized(typed),
               var profile = servers.profile(id), let session = sessions[id]
         else { return false }
-        let page = BufferID(name: name)
+        let page = session.pageID(for: name)
         session.join(name)
         select(Place(server: id, buffer: page))
-        if !profile.channels.contains(where: { BufferID(name: $0) == page }) {
+        if !profile.channels.contains(where: { session.pageID(for: $0) == page }) {
             profile.channels.append(name)
             try servers.save(profile)
         }
@@ -190,7 +190,7 @@ public final class Workspace {
         guard place.buffer != .server, let session = sessions[place.server] else { return }
         session.close(place.buffer)
         guard var profile = servers.profile(place.server) else { return }
-        let kept = profile.channels.filter { BufferID(name: $0) != place.buffer }
+        let kept = profile.channels.filter { session.pageID(for: $0) != place.buffer }
         if kept != profile.channels {
             profile.channels = kept
             try servers.save(profile)

@@ -4,7 +4,7 @@ English | [日本語](README_ja.md)
 
 A lightweight, fast IRC client. The macOS app is the first one; a Windows app is planned.
 
-The current version is 0.1.0. It is released as source code only: there is no ready-made
+The current version is 0.2.0. It is released as source code only: there is no ready-made
 app to download, so you build it on your own Mac as described below. Squircle is free
 software under the [Apache License 2.0](LICENSE).
 

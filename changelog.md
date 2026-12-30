@@ -4,15 +4,13 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
-## 0.1.0
+## 0.2.0
 
-The first release: everything recorded below. It is released as source code only, for
-macOS; see "Building the macOS app from source" in the [README](README.md). The app is
-not signed with a Developer ID and not notarised.
+What was recorded from 2026-12-30 on, down to the entry for 0.1.0. Released as source code
+only, for macOS, like 0.1.0. Not tried yet with this version: real servers, most of the
+screens by hand, and TLS with the new commands. Details are in `docs/ai/STATE.md`.
 
 ## 2026-12-31
-
-Changes after 0.1.0, not released yet.
 
 - Addresses of web pages in messages and topics can be clicked. Only `http` and `https`
   become links, a link is always exactly the text that is shown, and what could be read as
@@ -75,8 +73,6 @@ Changes after 0.1.0, not released yet.
 
 ## 2026-12-30
 
-Changes after 0.1.0, not released yet.
-
 - When the app ends it now tells the servers it is connected to that it is leaving (QUIT).
   Before, the connections simply broke, which looks like a lost line to everybody else.
   Ending the app takes up to about 0.4 seconds longer for it.
@@ -109,6 +105,12 @@ Changes after 0.1.0, not released yet.
 - What comes from the network can make at most 500 pages on one connection. After that,
   words that would need a new page are shown on the server's page, so that messages under
   endless new names cannot make pages without end. Pages the user opens are not limited.
+
+## 0.1.0
+
+The first release: everything recorded below. It is released as source code only, for
+macOS; see "Building the macOS app from source" in the [README](README.md). The app is
+not signed with a Developer ID and not notarised.
 
 ## 2026-12-27
 

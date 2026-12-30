@@ -994,14 +994,14 @@ dependencies = [
 
 [[package]]
 name = "squircle-client"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "squircle-proto",
 ]
 
 [[package]]
 name = "squircle-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "squircle-client",
  "squircle-net",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "squircle-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "squircle-client",
  "squircle-engine",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "squircle-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "encoding_rs",
  "rcgen",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "squircle-proto"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "static_assertions"

@@ -9,6 +9,7 @@ import SwiftUI
 /// and below them what is said elsewhere.
 public struct RootView: View {
     private let workspace: Workspace
+    private let desk: CommandDesk
 
     /// The server being added or changed, while its form is open.
     @State private var editing: ServerEditing?
@@ -17,6 +18,8 @@ public struct RootView: View {
     /// What is being typed on each page. Kept apart so that words meant
     /// for one channel are not sent to another after switching pages.
     @State private var unsent: [Workspace.Place: String] = [:]
+    /// What was sent from each page, to go back to with the arrow keys.
+    @State private var histories: [Workspace.Place: InputHistory] = [:]
     /// Something that went wrong outside any connection.
     @State private var problem: String?
 
@@ -26,14 +29,15 @@ public struct RootView: View {
 
     @Environment(SettingsModel.self) private var settings
 
-    public init(workspace: Workspace) {
-        self.workspace = workspace
+    public init(desk: CommandDesk) {
+        workspace = desk.workspace
+        self.desk = desk
     }
 
     public var body: some View {
         let strings = settings.strings
         NavigationSplitView {
-            Sidebar(workspace: workspace, edit: edit, delete: { deleting = $0 })
+            Sidebar(workspace: workspace, desk: desk, edit: edit, delete: { deleting = $0 })
                 .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 340)
         } detail: {
             detail
@@ -72,6 +76,12 @@ public struct RootView: View {
             )
             .environment(settings)
         }
+        .sheet(item: Binding(get: { desk.request }, set: { desk.request = $0 })) { request in
+            CommandSheet(form: request.form) { outgoing in
+                desk.perform(outgoing, kind: request.form.kind, at: request.place)
+            }
+            .environment(settings)
+        }
         .confirmationDialog(
             strings.deleteConfirmation(name: deleting?.displayName ?? ""),
             isPresented: Binding(
@@ -86,6 +96,50 @@ public struct RootView: View {
             Button(strings(.cancel), role: .cancel) {}
         } message: { _ in
             Text(strings(.deleteServerNote))
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            // Links are only made for these, but this is where it counts.
+            Links.mayOpen(url) ? .systemAction : .discarded
+        })
+        .alert(
+            strings.passwordWithoutTlsQuestion(
+                name: workspace.passwordQuestions.first
+                    .flatMap { workspace.servers.profile($0)?.displayName } ?? ""
+            ),
+            isPresented: Binding(
+                get: { !workspace.passwordQuestions.isEmpty },
+                set: { _ in }
+            ),
+            presenting: workspace.passwordQuestions.first
+        ) { id in
+            Button(strings(.sendPasswordAnyway), role: .destructive) {
+                answerPasswordQuestion(for: id, send: true)
+            }
+            Button(strings(.doNotConnect), role: .cancel) {
+                answerPasswordQuestion(for: id, send: false)
+            }
+        } message: { _ in
+            Text(strings(.passwordWithoutTlsNote))
+        }
+        .alert(
+            strings.passwordWithoutTlsQuestion(
+                name: workspace.typedPasswordQuestion
+                    .flatMap { workspace.servers.profile($0)?.displayName } ?? ""
+            ),
+            isPresented: Binding(
+                get: { workspace.typedPasswordQuestion != nil },
+                set: { _ in }
+            ),
+            presenting: workspace.typedPasswordQuestion
+        ) { id in
+            Button(strings(.sendPasswordAnyway), role: .destructive) {
+                workspace.sessions[id]?.answerTypedPassword(send: true)
+            }
+            Button(strings(.doNotSend), role: .cancel) {
+                workspace.sessions[id]?.answerTypedPassword(send: false)
+            }
+        } message: { _ in
+            Text(strings(.typedPasswordNote))
         }
         .alert(
             problem ?? "",
@@ -107,13 +161,23 @@ public struct RootView: View {
         if let place = workspace.selection, let session = workspace.sessions[place.server] {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    BufferView(model: session, buffer: session.selected, input: input(at: place))
+                    BufferView(
+                        model: session, buffer: session.selected, desk: desk, place: place,
+                        input: input(at: place),
+                        history: Binding(
+                            get: { histories[place] ?? InputHistory() },
+                            set: { histories[place] = $0 }
+                        )
+                    )
                         // A page of its own each time: its scroll position and
                         // the keyboard focus start afresh.
                         .id(place)
                         .frame(minWidth: 220)
                     if membersShown, session.selected.kind == .channel {
-                        MemberPane(buffer: session.selected, ownNick: session.ownNick)
+                        MemberPane(
+                            buffer: session.selected, isOwn: session.isOurs,
+                            desk: desk, place: place
+                        )
                     }
                 }
                 .frame(minHeight: 140)
@@ -176,10 +240,21 @@ public struct RootView: View {
             return nil
         } catch {
             let reason = String(describing: error)
-            let serverSaved = workspace.servers.profile(profile.id) == profile
+            var asSaved = workspace.servers.profile(profile.id)
+            // Not part of the form.
+            asSaved?.allowsUnencryptedLogin = profile.allowsUnencryptedLogin
+            let serverSaved = asSaved == profile
             return serverSaved
                 ? settings.strings.passwordNotSaved(reason: reason)
                 : settings.strings.notSaved(reason: reason)
+        }
+    }
+
+    private func answerPasswordQuestion(for id: UUID, send: Bool) {
+        do {
+            try workspace.answerPasswordQuestion(for: id, send: send)
+        } catch {
+            problem = settings.strings.notSaved(reason: String(describing: error))
         }
     }
 
@@ -187,6 +262,7 @@ public struct RootView: View {
         do {
             try workspace.remove(profile.id)
             unsent = unsent.filter { $0.key.server != profile.id }
+            histories = histories.filter { $0.key.server != profile.id }
         } catch {
             problem = String(describing: error)
         }
@@ -198,15 +274,4 @@ struct ServerEditing: Identifiable {
     let id = UUID()
     let draft: ServerDraft
     let hasSavedPassword: Bool
-}
-
-extension ConnectionModel {
-    /// Whether a connection is open, being opened, or about to be opened
-    /// again. Disconnecting is what makes sense then, not connecting.
-    var isActive: Bool {
-        switch phase {
-        case .connecting, .registered, .waitingToReconnect: true
-        case .idle, .disconnected: false
-        }
-    }
 }

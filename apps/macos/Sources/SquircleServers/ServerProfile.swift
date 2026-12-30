@@ -29,6 +29,9 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
     /// Whether to connect again, and go back into the channels we were
     /// in, when the connection is lost.
     public var reconnects: Bool
+    /// Whether the user has agreed to send this server's password over a
+    /// connection that is not encrypted. Asked for when it first matters.
+    public var allowsUnencryptedLogin: Bool
 
     public init(
         id: UUID = UUID(),
@@ -44,7 +47,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         receiveEncoding: TextEncodingChoice = .utf8,
         channels: [String] = [],
         connectsAtLaunch: Bool = false,
-        reconnects: Bool = true
+        reconnects: Bool = true,
+        allowsUnencryptedLogin: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -60,6 +64,7 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         self.channels = channels
         self.connectsAtLaunch = connectsAtLaunch
         self.reconnects = reconnects
+        self.allowsUnencryptedLogin = allowsUnencryptedLogin
     }
 
     /// What to call the server in lists: its name, or its address when it
@@ -83,13 +88,15 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
             account: nil,
             sendEncoding: sendEncoding.setting,
             receiveEncoding: receiveEncoding.setting,
-            reconnect: reconnects
+            reconnect: reconnects,
+            allowPasswordWithoutTls: allowsUnencryptedLogin
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, useTls, nick, altNicks, username, realname
         case sendEncoding, receiveEncoding, channels, connectsAtLaunch, reconnects
+        case allowsUnencryptedLogin
     }
 
     /// Reads a profile written by this or an earlier version. Only the
@@ -114,5 +121,8 @@ public struct ServerProfile: Codable, Equatable, Identifiable, Sendable {
         channels = try values.decodeIfPresent([String].self, forKey: .channels) ?? []
         connectsAtLaunch = try values.decodeIfPresent(Bool.self, forKey: .connectsAtLaunch) ?? false
         reconnects = try values.decodeIfPresent(Bool.self, forKey: .reconnects) ?? true
+        allowsUnencryptedLogin = try values.decodeIfPresent(
+            Bool.self, forKey: .allowsUnencryptedLogin
+        ) ?? false
     }
 }

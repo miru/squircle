@@ -4,6 +4,108 @@ English | [日本語](changelog_ja.md)
 
 A record of development. Newest entries first.
 
+## 0.2.0
+
+What was recorded from 2026-12-30 on, down to the entry for 0.1.0. Released as source code
+only, for macOS, like 0.1.0. Not tried yet with this version: real servers, most of the
+screens by hand, and TLS with the new commands. Details are in `docs/ai/STATE.md`.
+
+## 2026-12-31
+
+- Addresses of web pages in messages and topics can be clicked. Only `http` and `https`
+  become links, a link is always exactly the text that is shown, and what could be read as
+  another address (`https://example.com@other.example`, letters of other scripts in the
+  server's name) does not become one
+- What you send is spaced the way RFC 1459 (8.10) describes, so that the server does not
+  throw you out for sending too fast: five messages at once, then one every two seconds.
+  Answers to the server's `PING` and leaving do not wait
+- The channels of a server are joined with few lines instead of a line for each
+- A password you type, such as `/msg NickServ identify …`, is held back on a connection
+  without TLS until you agree (the user's instruction). The app recognises the usual ways of
+  giving one to a network's services and to the server; it cannot recognise every password
+- The up and down arrow keys bring back what was sent from the page before. A page keeps a
+  hundred lines, and none of it is saved
+- Tab finishes a nickname or a channel's name that was begun
+- At most 250,000 members are recorded for all channels together, so that a malicious server
+  cannot use up the memory
+- There are at most ten notifications in ten seconds, counted apart for what is meant for
+  you and what is not. The messages beyond that are on their pages all the same
+- Tests give every command to a small IRC server on the same machine and check its answers
+- The commands that start with `/` can be given without typing them (the user's instruction):
+  from the button to the left of the input field, from the Server, Channel and Conversation
+  menus in the menu bar, and by right-clicking in the list on the left and in the list of
+  users. A dialog opens for those that need filling in. Double-clicking a user opens the
+  conversation
+- When the server refuses something, its answer is also shown on the page of the channel or
+  person it is about, or else on the page being read. It used to be on the server's page only
+- Two people whose names look the same but are written with different characters are no
+  longer taken for one. One leaving took both off the list of users, and they shared one
+  conversation page, so that words meant for one could go to the other
+- A line that changes the rank of a great many people is handled faster
+- Names are compared by the server's own rule (the user's instruction). As RFC 2812 has it,
+  `[` and `{` and a few more are the same letter; when the server names another rule, that
+  one holds. One person no longer ends up with two pages
+- Text too long for one message is sent as several (the user's instruction), also with
+  `/me`, `/msg` and `/query`. Lengths are counted in the encoding sent to the server, and no
+  character is cut in two. Text that would take more than five is not sent at all and stays
+  in the input field
+- The implementation was compared with the IRC RFCs (1459, 2810 to 2813, 7194), read from
+  the RFC Editor together with their errata (the user's instruction). Three things were
+  put right; the whole comparison is in D42 of `docs/ai/DECISIONS.md` (in Japanese).
+  - Text given to `/topic`, `/part`, `/kick`, `/quit`, `/away` and `/notice` reached the
+    server as its first word only. These are now sent with the parameters RFC 2812 gives
+    them, the text last. A channel that is left out is the one being read. `/invite` is
+    read the same way. This is how other IRC clients work
+  - `/quote` and `/raw` send a line exactly as typed
+  - A line that starts with a prefix (the sender's name) is not sent (RFC 2812, 2.3), nor
+    is one with more than 15 parameters (2.3.1)
+- Over a connection without TLS (not encrypted), a password is not sent until the user
+  agrees (the user's decision). Connecting brings up a question, and "Don't Connect"
+  leaves the server unconnected. The agreement is saved with the server and not asked for
+  again; it is asked again after the server's address or port changes. Connecting when the
+  app starts asks as well. The core refuses settings that lack the mark of agreement.
+- The members of a channel now go from the core to the app as changes, not as the whole
+  list on every change (the user agreed to the change of API). The whole list is passed
+  only when the server lists everyone. In a large channel, people coming and going no
+  longer cost work and memory in proportion to its size. Nothing looks different on
+  screen. When a change does not fit the list the app has, the app asks the server for the
+  list again, once (`NAMES`).
+
+## 2026-12-30
+
+- When the app ends it now tells the servers it is connected to that it is leaving (QUIT).
+  Before, the connections simply broke, which looks like a lost line to everybody else.
+  Ending the app takes up to about 0.4 seconds longer for it.
+- When the person of a conversation changes their nickname, the page of the conversation
+  takes the new name. Before, the page kept the old name and what was said under the new
+  one went to a second page. When the new name already has a page, both stay as they are.
+
+- The core now also limits what a server can make it keep: at most 1,000 channels, and at
+  most 25,000 members of one channel. What comes after is not recorded.
+- The queues of events between the core and the screen are limited: 256 events in the
+  core and 256 in the app. Beyond that the core stops reading from the server, which is
+  made to wait until the screen has caught up. There was no limit before, so a server
+  that kept sending faster than the screen could show made the memory grow without end.
+  Nothing that arrives is dropped, and the order stays the same.
+
+- The input field understands `/me`, `/msg` and `/query`. `/me waves` is sent as an action
+  on the page being read. `/msg name text` sends the text to a person or a channel without
+  showing it on any page and without making a page, because this is how passwords are
+  given to a network's services. `/query name` opens the conversation with a person, and
+  says what follows the name there. A command used the wrong way is answered with one
+  line that says how it is used. Every other command is still sent to the server as typed.
+- When somebody leaves the server (QUIT) or changes their nickname, the channels they are
+  in and the conversation with them now say so. Neither was shown before.
+- The control characters for colours, bold and other formatting are removed from every
+  line of a page and from the topic. They used to be shown as they came. The formatting
+  itself (colouring the text, making it bold) is not drawn yet.
+- A notification sound is not played until 3 seconds after the one before; notifications
+  in between are shown without it. A burst of private messages or mentions can no longer
+  keep the sound playing.
+- What comes from the network can make at most 500 pages on one connection. After that,
+  words that would need a new page are shown on the server's page, so that messages under
+  endless new names cannot make pages without end. Pages the user opens are not limited.
+
 ## 0.1.0
 
 The first release: everything recorded below. It is released as source code only, for

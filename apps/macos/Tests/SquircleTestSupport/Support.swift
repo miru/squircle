@@ -21,6 +21,7 @@ public final class FakeConnection: ConnectionHandle, @unchecked Sendable {
     private var quitReasons: [String?] = []
     /// When set, every send fails with this.
     private var failure: (any Error)?
+    private var pieceLength = Int.max
 
     public init() {}
 
@@ -36,6 +37,23 @@ public final class FakeConnection: ConnectionHandle, @unchecked Sendable {
             if let failure { throw failure }
             sentLines.append(line)
         }
+    }
+
+    /// Cuts after every `pieceLength` characters: how the core cuts is
+    /// tested there.
+    public func splitText(text: String, target: String, nick: String, isAction: Bool) -> [String] {
+        let length = lock.withLock { pieceLength }
+        var pieces: [String] = []
+        var rest = text[...]
+        repeat {
+            pieces.append(String(rest.prefix(length)))
+            rest = rest.dropFirst(length)
+        } while !rest.isEmpty
+        return pieces
+    }
+
+    public func cutText(after characters: Int) {
+        lock.withLock { pieceLength = characters }
     }
 
     public func quit(reason: String?) {
@@ -89,7 +107,8 @@ public func settings(port: UInt16 = 6667, nick: String = "alice") -> ConnectionS
         account: nil,
         sendEncoding: nil,
         receiveEncoding: nil,
-        reconnect: false
+        reconnect: false,
+        allowPasswordWithoutTls: false
     )
 }
 

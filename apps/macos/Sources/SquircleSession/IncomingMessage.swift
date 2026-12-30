@@ -51,13 +51,14 @@ public struct IncomingMessage: Equatable, Sendable {
     public init?(
         _ message: IrcMessage,
         ownNick: String,
+        rule: NameCase = .rfc1459,
         secondsSinceWelcome: TimeInterval? = nil
     ) {
         let command = message.command.uppercased()
         guard command == "PRIVMSG" || command == "NOTICE",
               message.params.count >= 2,
               let who = message.source?.name,
-              who.lowercased() != ownNick.lowercased()
+              !rule.same(who, ownNick)
         else { return nil }
 
         let target = message.params[0]

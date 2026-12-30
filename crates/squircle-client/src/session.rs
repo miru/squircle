@@ -1,6 +1,8 @@
 //! The session state machine.
 
-use squircle_proto::Message;
+use std::collections::HashSet;
+
+use squircle_proto::{CaseMapping, Message};
 
 use crate::caps::{self, Capabilities};
 use crate::channels::{Change, Channel, Channels, Member};
@@ -61,13 +63,28 @@ pub enum Event {
         /// The channel's name.
         channel: String,
     },
-    /// The people in a channel, or their ranks, changed.
+    /// The server has listed everyone in a channel: after we joined it,
+    /// and whenever the list is asked for again (`NAMES`).
     MembersChanged {
         /// The channel's name.
         channel: String,
         /// Everyone in the channel now, those of the highest rank first
         /// and in alphabetical order of nickname within a rank.
         members: Vec<Member>,
+    },
+    /// Some of the people in a channel, or their ranks, changed. Reported
+    /// only for a channel whose members were reported as a whole before,
+    /// with [`Event::MembersChanged`], and describes the change to that
+    /// list: take out `removed`, then put in `placed`, in the order given.
+    MembersUpdated {
+        /// The channel's name.
+        channel: String,
+        /// The nicknames of those to take out of the list, as the list
+        /// had them. Someone whose rank or nickname changed is among
+        /// them, and comes back in `placed`.
+        removed: Vec<String>,
+        /// Those to put into the list, by rising position.
+        placed: Vec<Placed>,
     },
     /// A channel's topic was learned, set or cleared.
     TopicChanged {
@@ -81,6 +98,22 @@ pub enum Event {
         /// Our new nickname.
         nick: String,
     },
+    /// The server said how it compares nicknames and channel names. Until
+    /// it does, the protocol's default holds.
+    CaseMappingChanged {
+        /// The rule from now on.
+        mapping: CaseMapping,
+    },
+}
+
+/// A member and where they stand in the list of their channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The position in the list as it is once every change is made,
+    /// counted from 0.
+    pub index: usize,
+    /// The member.
+    pub member: Member,
 }
 
 /// Why logging in failed.
@@ -127,6 +160,8 @@ pub struct Session {
     nick: String,
     /// How many nicknames have been refused so far.
     nicks_refused: usize,
+    /// The rule for comparing names that was last reported.
+    reported_mapping: Option<CaseMapping>,
     account: Option<String>,
     sasl_response_sent: bool,
     sasl_succeeded: bool,
@@ -143,6 +178,7 @@ impl Session {
             isupport: Isupport::default(),
             channels: Channels::default(),
             nicks_refused: 0,
+            reported_mapping: None,
             account: None,
             sasl_response_sent: false,
             sasl_succeeded: false,
@@ -201,7 +237,7 @@ impl Session {
             "CAP" => self.on_cap(message, &mut actions),
             "AUTHENTICATE" => self.on_authenticate(message, &mut actions),
             "001" => self.on_welcome(message, &mut actions),
-            "005" => self.on_isupport(message),
+            "005" => self.on_isupport(message, &mut actions),
             "900" => self.on_logged_in(message, &mut actions),
             "903" if self.phase == Phase::Authenticating => {
                 self.sasl_succeeded = true;
@@ -377,13 +413,22 @@ impl Session {
         });
     }
 
-    fn on_isupport(&mut self, message: &Message) {
+    fn on_isupport(&mut self, message: &Message, actions: &mut Actions) {
         // 005 <nick> <token>... :are supported by this server
         let end = message.params.len().saturating_sub(1);
         if let Some(tokens) = message.params.get(1..end) {
             self.isupport.apply(tokens.iter().map(String::as_str));
         }
-        self.channels.set_casemapping(self.isupport.casemapping());
+        let mapping = self.isupport.casemapping();
+        self.channels.set_casemapping(mapping);
+
+        // Not reported while the server has not named a rule: it may take
+        // several lines, and the rule may be on a later one.
+        let named = self.isupport.get("CASEMAPPING").is_some() || self.reported_mapping.is_some();
+        if named && self.reported_mapping != Some(mapping) {
+            self.reported_mapping = Some(mapping);
+            actions.events.push(Event::CaseMappingChanged { mapping });
+        }
     }
 
     /// Keeps our nickname and the channels we are in up to date.
@@ -408,7 +453,7 @@ impl Session {
             .extend(changes.into_iter().map(|change| match change {
                 Change::Joined(channel) => Event::Joined { channel },
                 Change::Left(channel) => Event::Left { channel },
-                Change::Members(channel) => {
+                Change::Listed(channel) => {
                     let rank_symbols = self.isupport.prefix().1;
                     let members = self
                         .channels
@@ -419,6 +464,31 @@ impl Session {
                         .cloned()
                         .collect();
                     Event::MembersChanged { channel, members }
+                }
+                Change::Members { channel, delta } => {
+                    let rank_symbols = self.isupport.prefix().1;
+                    let ordered = self
+                        .channels
+                        .get(&channel)
+                        .map(|known| known.members_by_rank(rank_symbols))
+                        .unwrap_or_default();
+                    // A line can name thousands of them.
+                    let moved: HashSet<&str> = delta.placed.iter().map(String::as_str).collect();
+                    let mut placed: Vec<Placed> = ordered
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, member)| moved.contains(member.nick()))
+                        .map(|(index, member)| Placed {
+                            index,
+                            member: member.clone(),
+                        })
+                        .collect();
+                    placed.sort_by_key(|placed| placed.index);
+                    Event::MembersUpdated {
+                        channel,
+                        removed: delta.removed,
+                        placed,
+                    }
                 }
                 Change::Topic(channel) => {
                     let topic = self
@@ -553,6 +623,26 @@ mod tests {
         }
     }
 
+    /// A change to the listed members: `placed` are written as position,
+    /// rank symbols and nickname.
+    fn members_updated(channel: &str, removed: &[&str], placed: &[(usize, &str)]) -> Event {
+        let placed = placed
+            .iter()
+            .map(|&(index, member)| {
+                let nick = member.trim_start_matches(['~', '&', '@', '%', '+']);
+                Placed {
+                    index,
+                    member: Member::new(nick, &member[..member.len() - nick.len()]),
+                }
+            })
+            .collect();
+        Event::MembersUpdated {
+            channel: channel.into(),
+            removed: removed.iter().map(|&nick| nick.to_owned()).collect(),
+            placed,
+        }
+    }
+
     #[test]
     fn tracks_the_channels_we_are_in() {
         let mut session = registered();
@@ -612,6 +702,8 @@ mod tests {
     fn follows_our_own_change_of_nickname() {
         let mut session = registered();
         feed(&mut session, ":alice!a@host JOIN #rust");
+        feed(&mut session, ":srv 353 alice = #rust :alice");
+        feed(&mut session, ":srv 366 alice #rust :End of /NAMES list.");
 
         assert_eq!(
             events(&mut session, ":Alice!a@host NICK :alicia"),
@@ -619,7 +711,7 @@ mod tests {
                 Event::NickChanged {
                     nick: "alicia".into()
                 },
-                members_changed("#rust", &["alicia"]),
+                members_updated("#rust", &["alice"], &[(0, "alicia")]),
             ]
         );
         assert_eq!(session.nick(), "alicia");
@@ -637,11 +729,12 @@ mod tests {
     fn someone_elses_change_of_nickname_is_not_ours() {
         let mut session = registered();
         feed(&mut session, ":alice!a@host JOIN #rust");
-        feed(&mut session, ":bob!b@host JOIN #rust");
+        feed(&mut session, ":srv 353 alice = #rust :alice bob");
+        feed(&mut session, ":srv 366 alice #rust :End of /NAMES list.");
 
         assert_eq!(
             events(&mut session, ":bob!b@host NICK robert"),
-            [members_changed("#rust", &["alice", "robert"])]
+            [members_updated("#rust", &["bob"], &[(1, "robert")])]
         );
         assert_eq!(session.nick(), "alice");
         assert_eq!(events(&mut session, ":zed!z@host NICK zoe"), []);
@@ -670,14 +763,20 @@ mod tests {
         // A new rank moves its holder up the list.
         assert_eq!(
             events(&mut session, ":carol!c@host MODE #rust +o alice"),
-            [members_changed(
-                "#rust",
-                &["~carol", "@alice", "@bob", "+zed"]
-            )]
+            [members_updated("#rust", &["alice"], &[(1, "@alice")])]
         );
         assert_eq!(
             events(&mut session, ":bob!b@host QUIT :bye"),
-            [members_changed("#rust", &["~carol", "@alice", "+zed"])]
+            [members_updated("#rust", &["bob"], &[])]
+        );
+        // Several at once come by rising position.
+        assert_eq!(
+            events(&mut session, ":carol!c@host MODE #rust +o-o zed alice"),
+            [members_updated(
+                "#rust",
+                &["zed", "alice"],
+                &[(1, "@+zed"), (2, "alice")]
+            )]
         );
     }
 
@@ -709,10 +808,7 @@ mod tests {
         // Being made an operator ourselves shows as well.
         assert_eq!(
             events(&mut session, ":bob!~b@host MODE #name:*.jp +o alice"),
-            [members_changed(
-                "#name:*.jp",
-                &["@alice", "@bob", "+carol", "dave"]
-            )]
+            [members_updated("#name:*.jp", &["alice"], &[(0, "@alice")])]
         );
     }
 
@@ -1093,5 +1189,100 @@ mod tests {
             nothing()
         );
         assert_eq!(session.enabled_capabilities().count(), 0);
+    }
+
+    #[test]
+    fn the_changes_applied_in_turn_give_the_list_as_it_is() {
+        let mut session = registered();
+        feed(
+            &mut session,
+            ":srv 005 alice PREFIX=(qaohv)~&@%+ :are supported",
+        );
+        feed(&mut session, ":alice!a@host JOIN #rust");
+        feed(
+            &mut session,
+            ":srv 353 alice = #rust :alice +zed @bob ~carol dave",
+        );
+
+        // A list kept the way a user interface keeps it.
+        let mut kept: Vec<Member> = Vec::new();
+        let lines = [
+            ":srv 366 alice #rust :End of /NAMES list.",
+            ":erin!e@host JOIN #rust",
+            ":carol!c@host MODE #rust +ov-v erin erin zed",
+            ":bob!b@host NICK Robert",
+            ":dave!d@host NICK aaron",
+            ":carol!c@host MODE #rust +h-o+v aaron erin alice",
+            ":zed!z@host PART #rust :bye",
+            ":frank!f@host JOIN #rust",
+            ":gina!g@host JOIN #rust",
+            ":carol!c@host KICK #rust frank :out",
+            ":carol!c@host MODE #rust +oo-q gina aaron carol",
+            // Somebody takes the name of somebody who is there.
+            ":gina!g@host NICK Erin",
+            ":Robert!b@host QUIT :gone",
+            ":alice!a@host NICK alicia",
+            ":carol!c@host MODE #rust +b-o *!*@bad alicia",
+        ];
+        for line in lines {
+            for event in feed(&mut session, line).1 {
+                match event {
+                    Event::MembersChanged { members, .. } => kept = members,
+                    Event::MembersUpdated {
+                        removed, placed, ..
+                    } => {
+                        kept.retain(|member| !removed.iter().any(|nick| nick == member.nick()));
+                        let mut last = None;
+                        for placed in placed {
+                            assert!(last < Some(placed.index), "{line}: not by rising position");
+                            last = Some(placed.index);
+                            assert!(placed.index <= kept.len(), "{line}: no such position");
+                            kept.insert(placed.index, placed.member);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let prefix = session.isupport().prefix().1.to_owned();
+            let now: Vec<Member> = session
+                .channels()
+                .get("#rust")
+                .unwrap()
+                .members_by_rank(&prefix)
+                .into_iter()
+                .cloned()
+                .collect();
+            assert_eq!(kept, now, "after {line}");
+        }
+        assert_eq!(kept.len(), 4);
+    }
+
+    #[test]
+    fn says_how_the_server_compares_names() {
+        let changed = |mapping| vec![Event::CaseMappingChanged { mapping }];
+        let mut session = registered();
+        // A server may take several lines to say what it supports.
+        let line = ":srv 005 alice CHANTYPES=# :are supported";
+        assert_eq!(feed(&mut session, line).1, []);
+        let line = ":srv 005 alice CASEMAPPING=ascii :are supported";
+        assert_eq!(feed(&mut session, line).1, changed(CaseMapping::Ascii));
+        // Said once.
+        assert_eq!(feed(&mut session, line).1, []);
+        // Taken back: the protocol's own rule holds again.
+        let line = ":srv 005 alice -CASEMAPPING :are supported";
+        assert_eq!(feed(&mut session, line).1, changed(CaseMapping::Rfc1459));
+    }
+
+    #[test]
+    fn says_the_usual_mapping_too() {
+        // The user interface may still hold the rule of another server.
+        let mut session = registered();
+        let line = ":srv 005 alice CASEMAPPING=rfc1459 :are supported";
+        assert_eq!(
+            feed(&mut session, line).1,
+            vec![Event::CaseMappingChanged {
+                mapping: CaseMapping::Rfc1459
+            }]
+        );
     }
 }

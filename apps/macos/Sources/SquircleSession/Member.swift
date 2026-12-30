@@ -1,3 +1,5 @@
+import SquircleCore
+
 /// Someone in a channel.
 public struct Member: Identifiable, Equatable, Sendable {
     /// The nickname, as the server last wrote it.
@@ -12,8 +14,10 @@ public struct Member: Identifiable, Equatable, Sendable {
         self.prefixes = prefixes
     }
 
-    /// A server has one person of a nickname, so it names the member.
-    public var id: String { nick }
+    /// A server has one person of a nickname, so it names the member. By
+    /// its bytes, as the server tells names apart: two that look the same
+    /// can be two people.
+    public var id: [UInt8] { Array(nick.utf8) }
 
     /// The symbol of the highest rank held, to show beside the nickname.
     public var rank: String {
@@ -26,9 +30,9 @@ public struct Member: Identifiable, Equatable, Sendable {
         prefixes.contains { "~&@".contains($0) }
     }
 
-    /// Whether this is the person known as `nick`, whatever the letter
-    /// case. The comparison is a plain lower-casing, as for page names.
-    public func isKnown(as nick: String) -> Bool {
-        self.nick.lowercased() == nick.lowercased()
+    /// Whether this is the person known as `nick`, by the server's rule for
+    /// comparing names.
+    public func isKnown(as nick: String, rule: NameCase = .rfc1459) -> Bool {
+        rule.same(self.nick, nick)
     }
 }

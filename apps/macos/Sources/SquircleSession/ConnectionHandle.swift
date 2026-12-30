@@ -9,6 +9,8 @@ public protocol ConnectionHandle {
     func send(message: IrcMessage) throws
     /// Sends one line as typed, such as `JOIN #channel`.
     func sendRaw(line: String) throws
+    /// Cuts text into pieces that each fit in one `PRIVMSG` to `target`.
+    func splitText(text: String, target: String, nick: String, isAction: Bool) -> [String]
     /// Leaves the server, with an optional parting message.
     func quit(reason: String?)
 }

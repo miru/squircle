@@ -80,6 +80,7 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         withPassword.serverPassword = "alice:sesame"
         model.connect(settings: withPassword, joining: [])
         model.submit("/PASS alice:sesame")
+        model.answerTypedPassword(send: true)
         model.onEvent(event: .registered(nick: "alice"))
         #expect(await waitUntil { model.phase == .registered(nick: "alice") })
 
@@ -87,6 +88,16 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         for buffer in model.buffers {
             #expect(!buffer.lines.contains { $0.text.contains("sesame") })
         }
+    }
+
+    @Test func manyChannelsAreAskedForOnFewLines() async {
+        let names = (0..<60).map { "#channel-\($0)" }
+        let (model, fake) = connectedModel(joining: names + ["#has space", "#last"])
+        model.onEvent(event: .registered(nick: "alice"))
+        #expect(await waitUntil { fake.messages.count == 4 })
+        #expect(fake.messages.allSatisfy { $0.utf8.count <= 510 })
+        #expect(fake.messages.suffix(2) == ["JOIN #has space", "JOIN #last"])
+        #expect(fake.messages.prefix(2).flatMap { $0.dropFirst(5).split(separator: ",").map(String.init) } == names)
     }
 
     @Test func registrationJoinsTheChannelAskedFor() async {
@@ -107,8 +118,8 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         let (model, fake) = connectedModel(joining: ["#rust", "#swift", "#go"])
         model.onEvent(event: .registered(nick: "alice"))
 
-        #expect(await waitUntil(seconds: 3) { fake.messages.count == 3 })
-        #expect(fake.messages == ["JOIN #rust", "JOIN #swift", "JOIN #go"])
+        #expect(await waitUntil(seconds: 3) { !fake.messages.isEmpty })
+        #expect(fake.messages == ["JOIN #rust,#swift,#go"])
 
         model.onEvent(event: .channelJoined(channel: "#swift"))
         model.onEvent(event: .channelJoined(channel: "#rust"))
@@ -346,8 +357,8 @@ private func texts(_ model: ConnectionModel, in name: String? = nil) -> [String]
         #expect(model.selected.name == "#swift")
 
         model.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil { fake.messages.count == 2 })
-        #expect(fake.messages == ["JOIN #rust", "JOIN #swift"])
+        #expect(await waitUntil { !fake.messages.isEmpty })
+        #expect(fake.messages == ["JOIN #rust,#swift"])
         // The page the user chose stays on screen.
         model.onEvent(event: .channelJoined(channel: "#rust"))
         model.onEvent(event: .channelJoined(channel: "#swift"))

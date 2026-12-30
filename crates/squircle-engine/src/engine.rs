@@ -1,5 +1,6 @@
 //! The task that drives one connection.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -85,15 +86,33 @@ impl Default for Reconnect {
     }
 }
 
+/// How many events wait to be taken before the engine stops to wait for
+/// its listener.
+const EVENTS_QUEUED: usize = 256;
+
+/// How many messages may wait for their turn to be sent.
+const MESSAGES_WAITING: usize = 200;
+
 /// The stream of events from an engine.
-pub type Events = mpsc::UnboundedReceiver<EngineEvent>;
+///
+/// It holds a limited number of events. While it is full the engine does
+/// nothing else: it reads no more from the server, which is thereby made to
+/// wait, so that a server that talks faster than its listener takes events
+/// cannot fill the memory. Take the events promptly; an engine whose events
+/// are not taken for long is in the end given up by its server.
+pub type Events = mpsc::Receiver<EngineEvent>;
 
 /// Something for the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Send a message to the server.
     ///
-    /// Messages are sent as soon as they are taken from the queue, so wait
+    /// Messages go out in the order they came, as fast as a server puts up
+    /// with: a few at once, and then one every two seconds. When too many
+    /// are waiting, or the connection ends before their turn comes, they
+    /// come back as [`EngineEvent::SendFailed`]. A `QUIT` does not wait.
+    ///
+    /// They are not held back until the server has welcomed us, so wait
     /// for [`Event::Registered`] before sending anything but registration
     /// commands. While a connection attempt is under way they are held and
     /// sent once it succeeds. While the engine waits to try again there is
@@ -157,6 +176,8 @@ pub enum SendFailure {
     TooLong,
     /// There is no connection at the moment.
     NotConnected,
+    /// Too many messages are waiting for their turn already.
+    TooMany,
 }
 
 impl fmt::Display for SendFailure {
@@ -166,6 +187,7 @@ impl fmt::Display for SendFailure {
             Self::Unmappable(error) => error.fmt(f),
             Self::TooLong => f.write_str("message is longer than the protocol allows"),
             Self::NotConnected => f.write_str("not connected"),
+            Self::TooMany => f.write_str("too many messages are waiting to be sent"),
         }
     }
 }
@@ -279,12 +301,14 @@ pub fn spawn_with_connection(connection: Connection, config: Config) -> (Handle,
             Start::default(),
         )
         .await;
-        let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+        let _ = events_tx
+            .send(EngineEvent::Disconnected(ended.disconnect))
+            .await;
     });
     (handle, events)
 }
 
-type EventSender = mpsc::UnboundedSender<EngineEvent>;
+type EventSender = mpsc::Sender<EngineEvent>;
 
 fn channels() -> (
     Handle,
@@ -293,7 +317,7 @@ fn channels() -> (
     Events,
 ) {
     let (commands_tx, commands_rx) = mpsc::unbounded_channel();
-    let (events_tx, events_rx) = mpsc::unbounded_channel();
+    let (events_tx, events_rx) = mpsc::channel(EVENTS_QUEUED);
     (
         Handle {
             commands: commands_tx,
@@ -363,10 +387,12 @@ async fn supervise<C, F, R, W>(
             }
             Err(error) => {
                 for message in held {
-                    let _ = events.send(EngineEvent::SendFailed {
-                        message,
-                        failure: SendFailure::NotConnected,
-                    });
+                    let _ = events
+                        .send(EngineEvent::SendFailed {
+                            message,
+                            failure: SendFailure::NotConnected,
+                        })
+                        .await;
                 }
                 (Disconnect::ConnectFailed(error), None)
             }
@@ -396,10 +422,12 @@ async fn supervise<C, F, R, W>(
         }
         let retry_in = *delay;
         *delay = delay.saturating_mul(2).min(reconnect.longest_delay);
-        let _ = events.send(EngineEvent::Lost {
-            disconnect,
-            retry_in,
-        });
+        let _ = events
+            .send(EngineEvent::Lost {
+                disconnect,
+                retry_in,
+            })
+            .await;
 
         // Wait. There is nowhere to send anything, and leaving is easy.
         let retry_at = Instant::now() + retry_in;
@@ -411,16 +439,16 @@ async fn supervise<C, F, R, W>(
                         let _ = events.send(EngineEvent::SendFailed {
                             message,
                             failure: SendFailure::NotConnected,
-                        });
+                        }).await;
                     }
                     Some(Command::Quit { .. }) | None => break 'engine Disconnect::Quit,
                 },
                 () = events.closed() => break 'engine Disconnect::Quit,
             }
         }
-        let _ = events.send(EngineEvent::Reconnecting);
+        let _ = events.send(EngineEvent::Reconnecting).await;
     };
-    let _ = events.send(EngineEvent::Disconnected(last));
+    let _ = events.send(EngineEvent::Disconnected(last)).await;
 }
 
 /// What a connection starts with.
@@ -455,7 +483,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let _ = events.send(EngineEvent::Connected);
+    let _ = events.send(EngineEvent::Connected).await;
     let Start {
         keep_alive,
         rejoin: mut pending,
@@ -469,6 +497,8 @@ where
         quit_deadline: None,
     };
     let mut registered_at = None;
+    let mut waiting: VecDeque<Message> = held.into();
+    let mut pace = Pace::new();
     // When the server was last heard from, and when it was asked to answer.
     let mut heard_at = Instant::now();
     let mut asked_at = None;
@@ -480,11 +510,8 @@ where
                 break 'session disconnect;
             }
         }
-        for message in held {
-            note_channels(&mut pending, &message);
-            if let Err(disconnect) = link.send(message).await {
-                break 'session disconnect;
-            }
+        for message in &waiting {
+            note_channels(&mut pending, message);
         }
 
         loop {
@@ -499,13 +526,14 @@ where
                     match received {
                         Ok(Some(Received::Message(message))) => {
                             let actions = session.handle(&message);
-                            let _ = events.send(EngineEvent::Received(message));
+                            let _ = events.send(EngineEvent::Received(message)).await;
                             let mut replies = actions.send;
+                            let mut rejoining = Vec::new();
                             for event in actions.events {
                                 match &event {
                                     Event::Registered { .. } => {
                                         registered_at = Some(Instant::now());
-                                        replies.extend(joins(&pending));
+                                        rejoining = joins(&pending);
                                     }
                                     Event::Joined { .. } => {
                                         pending.retain(|channel| {
@@ -514,8 +542,12 @@ where
                                     }
                                     _ => {}
                                 }
-                                let _ = events.send(EngineEvent::Session(event));
+                                let _ = events.send(EngineEvent::Session(event)).await;
                             }
+                            for _ in &rejoining {
+                                pace.count();
+                            }
+                            replies.append(&mut rejoining);
                             for reply in replies {
                                 if let Err(disconnect) = link.send(reply).await {
                                     break 'session disconnect;
@@ -523,7 +555,7 @@ where
                             }
                         }
                         Ok(Some(Received::Rejected(rejected))) => {
-                            let _ = events.send(EngineEvent::Rejected(rejected));
+                            let _ = events.send(EngineEvent::Rejected(rejected)).await;
                         }
                         Ok(None) if link.quit_deadline.is_some() => break 'session Disconnect::Quit,
                         Ok(None) => break 'session Disconnect::ClosedByServer,
@@ -532,11 +564,17 @@ where
                 }
 
                 command = commands.recv(), if commands_open => {
-                    let message = match command {
-                        Some(Command::Send(message)) => {
-                            note_channels(&mut pending, &message);
-                            message
+                    let farewell = match command {
+                        Some(Command::Send(message)) if !is_quit(&message) => {
+                            if waiting.len() < MESSAGES_WAITING {
+                                note_channels(&mut pending, &message);
+                                waiting.push_back(message);
+                            } else {
+                                link.report(message, SendFailure::TooMany).await;
+                            }
+                            continue;
                         }
+                        Some(Command::Send(message)) => message,
                         Some(Command::Quit { reason }) => Message::new("QUIT", reason),
                         None => {
                             // Nobody can command us any more: leave politely.
@@ -544,8 +582,27 @@ where
                             Message::new("QUIT", [""; 0])
                         }
                     };
-                    if let Err(disconnect) = link.send(message).await {
+                    // What was said before leaving goes out before it, as
+                    // far as there is room.
+                    while Instant::now() >= pace.next_turn()
+                        && let Some(message) = waiting.pop_front()
+                    {
+                        pace.count();
+                        if let Err(disconnect) = link.send(message).await {
+                            break 'session disconnect;
+                        }
+                    }
+                    if let Err(disconnect) = link.send(farewell).await {
                         break 'session disconnect;
+                    }
+                }
+
+                () = tokio::time::sleep_until(pace.next_turn()), if !waiting.is_empty() && link.quit_deadline.is_none() => {
+                    if let Some(message) = waiting.pop_front() {
+                        pace.count();
+                        if let Err(disconnect) = link.send(message).await {
+                            break 'session disconnect;
+                        }
                     }
                 }
 
@@ -572,6 +629,10 @@ where
             }
         }
     };
+
+    for message in waiting {
+        link.report(message, SendFailure::NotConnected).await;
+    }
 
     // Closing waits for what is still to be written, and a server that
     // has stopped reading would keep us here for good.
@@ -645,6 +706,10 @@ fn joins(channels: &[String]) -> Vec<Message> {
     messages
 }
 
+fn is_quit(message: &Message) -> bool {
+    message.command.eq_ignore_ascii_case("QUIT")
+}
+
 /// The sending side as the loop sees it.
 struct Link<'a, W> {
     sender: &'a mut Sender<W>,
@@ -671,7 +736,7 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
         };
         let failure = match sent {
             Ok(()) => {
-                if message.command == "QUIT" && self.quit_deadline.is_none() {
+                if is_quit(&message) && self.quit_deadline.is_none() {
                     self.quit_deadline = Some(Instant::now() + QUIT_GRACE);
                 }
                 return Ok(());
@@ -681,10 +746,52 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
             Err(SendError::Unmappable(error)) => SendFailure::Unmappable(error),
             Err(SendError::TooLong) => SendFailure::TooLong,
         };
+        self.report(message, failure).await;
+        Ok(())
+    }
+
+    /// Reports a message that is not going to be sent.
+    async fn report(&mut self, message: Message, failure: SendFailure) {
         let _ = self
             .events
-            .send(EngineEvent::SendFailed { message, failure });
-        Ok(())
+            .send(EngineEvent::SendFailed { message, failure })
+            .await;
+    }
+}
+
+/// When the next message may be sent without the server taking us for
+/// somebody who floods it.
+///
+/// RFC 1459, section 8.10: a server keeps a timer for each client that
+/// goes up by two seconds with each message, and stops listening to a
+/// client whose timer is ten seconds ahead. Many throw such a client out
+/// when more keeps coming. This is the same timer on our side. Only what
+/// we are told to send is counted, and the way back into the channels: what
+/// else the engine sends by itself is rare.
+struct Pace {
+    timer: Instant,
+}
+
+impl Pace {
+    const COST: Duration = Duration::from_secs(2);
+    const AHEAD: Duration = Duration::from_secs(10);
+
+    fn new() -> Self {
+        Self {
+            timer: Instant::now(),
+        }
+    }
+
+    /// The time from which another message fits.
+    fn next_turn(&self) -> Instant {
+        self.timer
+            .checked_sub(Self::AHEAD - Self::COST)
+            .unwrap_or_else(Instant::now)
+    }
+
+    /// Counts a message sent now.
+    fn count(&mut self) {
+        self.timer = self.timer.max(Instant::now()) + Self::COST;
     }
 }
 
@@ -763,7 +870,9 @@ mod tests {
                 Start::default(),
             )
             .await;
-            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+            let _ = events_tx
+                .send(EngineEvent::Disconnected(ended.disconnect))
+                .await;
         });
 
         let server = FakeServer {
@@ -845,7 +954,9 @@ mod tests {
                 Start::default(),
             )
             .await;
-            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+            let _ = events_tx
+                .send(EngineEvent::Disconnected(ended.disconnect))
+                .await;
         });
 
         let server = FakeServer {
@@ -1336,6 +1447,182 @@ mod tests {
         }
     }
 
+    // RFC 1459, 8.10: a server lets a client be ten seconds ahead, at two
+    // seconds a message.
+    #[tokio::test(start_paused = true)]
+    async fn sends_five_at_once_and_then_one_every_two_seconds() {
+        let (handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        let began = Instant::now();
+        for number in 0..8 {
+            handle
+                .send(Message::new("PRIVMSG", ["#a", &number.to_string()]))
+                .unwrap();
+        }
+        let mut times = Vec::new();
+        for number in 0..8 {
+            server.expect(&format!("PRIVMSG #a {number}")).await;
+            times.push(began.elapsed().as_secs());
+        }
+        assert_eq!(times, [0, 0, 0, 0, 0, 2, 4, 6]);
+
+        // After a rest there is room for five again.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let began = Instant::now();
+        for _ in 0..5 {
+            handle.send(Message::new("AWAY", [""; 0])).unwrap();
+        }
+        for _ in 0..5 {
+            server.expect("AWAY").await;
+        }
+        assert_eq!(began.elapsed().as_secs(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn answers_and_leaves_without_waiting_its_turn() {
+        for typed in [false, true] {
+            let (handle, mut events, mut server) = start();
+            server.register().await;
+            registered(&mut events).await;
+            let began = Instant::now();
+            for number in 0..7 {
+                handle
+                    .send(Message::new("PRIVMSG", ["#a", &number.to_string()]))
+                    .unwrap();
+            }
+            for number in 0..5 {
+                server.expect(&format!("PRIVMSG #a {number}")).await;
+            }
+            server.say("PING :token").await;
+            server.expect("PONG token").await;
+            assert!(matches!(next(&mut events).await, EngineEvent::Received(_)));
+            if typed {
+                handle.send(Message::new("quit", ["bye"])).unwrap();
+            } else {
+                handle.quit(Some("bye".into())).unwrap();
+            }
+            server.expect("QUIT bye").await;
+            assert_eq!(began.elapsed().as_secs(), 0);
+
+            // What was still waiting is not lost without a word.
+            for number in 5..7 {
+                match next(&mut events).await {
+                    EngineEvent::SendFailed { message, failure } => {
+                        assert_eq!(message.params[1], number.to_string());
+                        assert_eq!(failure, SendFailure::NotConnected);
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_what_there_is_room_for_before_it_leaves() {
+        // Which of two things that are ready is done first is a matter of
+        // chance, so once is not enough.
+        for _ in 0..50 {
+            let (handle, mut events, mut server) = start();
+            server.register().await;
+            registered(&mut events).await;
+            handle
+                .send(Message::new("PRIVMSG", ["#a", "goodbye"]))
+                .unwrap();
+            handle.quit(None).unwrap();
+            handle
+                .send(Message::new("PRIVMSG", ["#a", "late"]))
+                .unwrap();
+            server.expect("PRIVMSG #a goodbye").await;
+            server.expect("QUIT").await;
+            drop(server);
+            // Nothing is said after leaving.
+            assert!(matches!(
+                next(&mut events).await,
+                EngineEvent::SendFailed { message, .. } if message.params[1] == "late"
+            ));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_the_channels_it_goes_back_into() {
+        let names: Vec<String> = (0..60).map(|n| format!("#channel-{n:03}")).collect();
+        let lines = joins(&names).len();
+        assert_eq!(lines, 2);
+        let (handle, mut events, mut dial) = start_persistent(Reconnect::default());
+        let mut server = dial.server().await;
+        server.register().await;
+        welcomed(&mut events).await;
+        handle
+            .send(Message::new("JOIN", [names.join(",")]))
+            .unwrap();
+        let mut line = String::new();
+        server.reader.read_line(&mut line).await.unwrap();
+        drop(server);
+        lost(&mut events).await;
+        let mut server = dial.server().await;
+        server.register().await;
+        for _ in 0..lines {
+            line.clear();
+            server.reader.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("JOIN #channel-"), "{line}");
+        }
+        let began = Instant::now();
+        for number in 0..4 {
+            handle
+                .send(Message::new("PRIVMSG", ["#a", &number.to_string()]))
+                .unwrap();
+        }
+        let mut times = Vec::new();
+        for number in 0..4 {
+            server.expect(&format!("PRIVMSG #a {number}")).await;
+            times.push(began.elapsed().as_secs());
+        }
+        assert_eq!(times, [0, 0, 0, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn does_not_let_messages_wait_without_end() {
+        let (handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+        for number in 0..MESSAGES_WAITING + 10 {
+            handle
+                .send(Message::new("JOIN", [format!("#c{number}")]))
+                .unwrap();
+        }
+        server.expect("JOIN #c0").await;
+        match next(&mut events).await {
+            EngineEvent::SendFailed { failure, .. } => assert_eq!(failure, SendFailure::TooMany),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_waits_when_the_connection_ends_is_reported() {
+        let (handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+        for number in 0..6 {
+            handle
+                .send(Message::new("PRIVMSG", ["#a", &number.to_string()]))
+                .unwrap();
+        }
+        for number in 0..5 {
+            server.expect(&format!("PRIVMSG #a {number}")).await;
+        }
+        drop(server);
+        assert!(matches!(
+            next(&mut events).await,
+            EngineEvent::SendFailed { message, failure: SendFailure::NotConnected } if message.params[1] == "5"
+        ));
+        assert!(matches!(
+            next(&mut events).await,
+            EngineEvent::Disconnected(_)
+        ));
+    }
+
     #[tokio::test]
     async fn reports_unusable_lines_and_carries_on() {
         let (_handle, mut events, mut server) = start();
@@ -1561,5 +1848,48 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stops_reading_while_nobody_takes_the_events() {
+        let (_handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        // Far more than the queue of events and the connection hold.
+        const LINES: usize = EVENTS_QUEUED * 20;
+        let FakeServer { reader, mut writer } = server;
+        let written = Arc::new(AtomicUsize::new(0));
+        let talking = {
+            let written = Arc::clone(&written);
+            tokio::spawn(async move {
+                for number in 0..LINES {
+                    let line = format!(":bob!b@host PRIVMSG #rust :line {number}\r\n");
+                    writer.write_all(line.as_bytes()).await.unwrap();
+                    written.fetch_add(1, Ordering::SeqCst);
+                }
+                writer
+            })
+        };
+
+        // Nobody takes events: the engine fills its queue and then leaves
+        // the rest with the server, which has to wait.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(written.load(Ordering::SeqCst) < LINES);
+        assert!(!talking.is_finished());
+        assert!(events.len() <= EVENTS_QUEUED);
+
+        // Once they are taken, every line arrives, in order.
+        let mut number = 0;
+        while number < LINES {
+            if let EngineEvent::Received(message) = next(&mut events).await
+                && message.command == "PRIVMSG"
+            {
+                assert_eq!(message.params[1], format!("line {number}"));
+                number += 1;
+            }
+        }
+        let _writer = talking.await.unwrap();
+        drop(reader);
     }
 }

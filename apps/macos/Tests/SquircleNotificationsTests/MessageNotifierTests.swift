@@ -31,6 +31,7 @@ private final class Setup {
     var active = false
     var keywords: [String] = []
     var posted: [MessageNotification] = []
+    var time = Date(timeIntervalSince1970: 1_800_000_000)
     private(set) var notifier: MessageNotifier!
 
     init(serverName: String? = "Cafe") {
@@ -38,6 +39,7 @@ private final class Setup {
             scope: { [unowned self] in scope },
             keywords: { [unowned self] in keywords },
             appIsActive: { [unowned self] in active },
+            now: { [unowned self] in time },
             serverName: { $0 == cafe ? serverName : nil },
             post: { [unowned self] in posted.append($0) }
         )
@@ -169,5 +171,56 @@ private final class Setup {
         setup.keywords = ["deploy"]
         setup.notifier.received(said(text: "deploy"), on: cafe)
         #expect(setup.posted.count == 1)
+    }
+
+    @Test func soundsThatFollowEachOtherCloselyAreNotPlayed() {
+        let setup = Setup()
+        // Private messages, each of which would play a sound.
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        setup.time += 0.5
+        setup.notifier.received(said(in: "carol", isChannel: false), on: cafe)
+        setup.time += MessageNotifier.shortestGapBetweenSounds - 0.6
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        // Every one of them is still shown.
+        #expect(setup.posted.map(\.playsSound) == [true, false, false])
+
+        setup.time += 0.2
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        #expect(setup.posted.last?.playsSound == true)
+    }
+
+    @Test func aSilentNotificationDoesNotHoldBackTheNextSound() {
+        let setup = Setup()
+        setup.notifier.received(said(), on: cafe)
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        #expect(setup.posted.map(\.playsSound) == [false, true])
+    }
+
+    @Test func thereAreOnlySoManyNotificationsInAWhile() {
+        let setup = Setup()
+        let most = MessageNotifier.mostInAWhile
+        for number in 0..<most + 5 {
+            setup.notifier.received(said(in: "#c\(number)"), on: cafe)
+        }
+        #expect(setup.posted.count == most)
+        // What is meant for us is not crowded out by the rest, but is
+        // counted as well: anybody can write to us.
+        for number in 0..<most + 5 {
+            setup.notifier.received(said(in: "u\(number)", isChannel: false), on: cafe)
+        }
+        #expect(setup.posted.count == most * 2)
+
+        setup.time += MessageNotifier.aWhile + 0.1
+        setup.notifier.received(said(), on: cafe)
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        #expect(setup.posted.count == most * 2 + 2)
+    }
+
+    @Test func aClockSetBackDoesNotSilenceNotifications() {
+        let setup = Setup()
+        for _ in 0..<MessageNotifier.mostInAWhile { setup.notifier.received(said(), on: cafe) }
+        setup.time -= 3600
+        setup.notifier.received(said(), on: cafe)
+        #expect(setup.posted.count == MessageNotifier.mostInAWhile + 1)
     }
 }

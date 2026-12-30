@@ -4,7 +4,7 @@ English | [日本語](README_ja.md)
 
 A lightweight, fast IRC client. The macOS app is the first one; a Windows app is planned.
 
-The current version is 0.1.0. It is released as source code only: there is no ready-made
+The current version is 0.2.0. It is released as source code only: there is no ready-made
 app to download, so you build it on your own Mac as described below. Squircle is free
 software under the [Apache License 2.0](LICENSE).
 
@@ -38,7 +38,62 @@ Things to know about an app built this way:
   there instead.
 - Passwords of servers are stored in the macOS keychain. Because every build has a
   different signature, macOS may ask again for permission to read them after you rebuild.
+- Before a password is sent to a server that is set up without TLS, the app asks. It does
+  not connect until you agree. It asks once for each server, and again after the server's
+  address or port changes. A password you type, such as `/msg NickServ identify …`, is
+  held back in the same way, each time. The app recognises only the usual ways of giving
+  one, so do not rely on it: use TLS where the server has it.
 - To update, run `git pull` and the script again.
+
+## Commands in the input field
+
+A line that starts with `/` is a command. Where a channel is left out, the channel you are
+reading is meant.
+
+| Command | What it does |
+| --- | --- |
+| `/me <action>` | Says it as an action |
+| `/msg <name> <text>` | Sends it without opening a page |
+| `/query <nickname> [text]` | Opens the conversation with that person |
+| `/topic [#channel] [topic]` | Sets the topic; without one, asks what the topic is |
+| `/part [#channel] [reason]` | Leaves the channel |
+| `/kick [#channel] <nickname> [reason]` | Removes somebody from the channel |
+| `/invite <nickname> [#channel]` | Invites somebody to the channel |
+| `/notice <name> <text>` | Sends a NOTICE |
+| `/away [reason]` | Says you are away; without a reason, says you are back |
+| `/quit [reason]` | Leaves the server |
+| `/quote <line>`, `/raw <line>` | Sends the line to the server exactly as typed |
+
+Any other command (`/join`, `/nick`, `/mode`, `/whois` and so on) goes to the server as typed.
+Start with `//` to say text that itself starts with `/`.
+
+Text too long for one message is sent as up to five. Longer text is not sent, and stays in
+the input field. When you send a lot at once, the messages after the first five go out one
+every two seconds, so that the server does not throw you out.
+
+### Links
+
+Addresses in messages and topics that start with `http://` or `https://` can be clicked.
+A link leads exactly where its text says; an address that could be mistaken for another one
+is left as plain text. Nothing is loaded before you click.
+
+### Keys that help with typing
+
+- `↑` and `↓` bring back what you sent from the page before. It is forgotten when the app
+  quits
+- `Tab` finishes a nickname or a channel's name you have begun; press it again for the next
+  one that fits
+
+### Without typing commands
+
+The commands in the table, and `/join`, `/nick`, `/mode` and `/whois`, can also be given from
+menus. A dialog opens for those that need filling in.
+
+- The button to the left of the input field has every command for the page
+- The Server, Channel and Conversation menus in the menu bar
+- Right-click somebody in the list of users to talk to them, send a message or a NOTICE, look
+  them up, change their rank or remove them. Double-click opens the conversation
+- Right-click a server, a channel or a conversation in the list on the left
 
 ## License
 

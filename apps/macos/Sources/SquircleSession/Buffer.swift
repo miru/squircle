@@ -1,23 +1,33 @@
+import SquircleCore
+
 /// Names one page of a connection: the server's page, a channel or a
 /// conversation with one person.
 ///
-/// Names differ only in letter case name the same page. The comparison is
-/// a plain lower-casing, not the server's own rule, which treats a few
-/// more characters as the same; the difference shows only for names that
-/// contain `[]\~` or `{}|^`.
+/// Names that the server treats as the same name the same page. Which
+/// those are depends on the server: `ConnectionModel.pageID(for:)` knows.
 public struct BufferID: Hashable, Sendable {
-    let key: String
+    /// The name as the server compares it. Its bytes and not a string:
+    /// Swift takes an accented letter written as one character and as two
+    /// for the same, and the server does not.
+    private let key: [UInt8]
+    /// The name as it was given, to apply another rule to.
+    let name: String
 
     /// The page of the server itself.
-    public static let server = BufferID(key: "")
+    public static let server = BufferID(name: "")
 
     /// The page of a channel or of a conversation with a person.
-    public init(name: String) {
-        key = name.lowercased()
+    public init(name: String, rule: NameCase = .rfc1459) {
+        key = Array(rule.fold(name).utf8)
+        self.name = name
     }
 
-    private init(key: String) {
-        self.key = key
+    public static func == (one: BufferID, other: BufferID) -> Bool {
+        one.key == other.key
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
     }
 }
 
@@ -31,7 +41,7 @@ public struct Buffer: Identifiable, Equatable, Sendable {
         case query
     }
 
-    public let id: BufferID
+    public internal(set) var id: BufferID
     public let kind: Kind
     /// The name to show: the channel, the person, or the server.
     public internal(set) var name: String

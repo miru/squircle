@@ -124,4 +124,20 @@ import Testing
     @Test func everyEncodingOfferedHasAName() {
         #expect(TextEncodingChoice.allCases.map(\.name) == ["UTF-8", "ISO-2022-JP", "Shift_JIS", "EUC-JP"])
     }
+
+    @Test func sendingAPasswordWithoutEncryptionIsOffUntilAgreedTo() throws {
+        let profile = ServerProfile(host: "irc.example.net", useTls: false, nick: "alice")
+        #expect(!profile.allowsUnencryptedLogin)
+        #expect(!profile.settings(serverPassword: "sesame").allowPasswordWithoutTls)
+
+        var agreed = profile
+        agreed.allowsUnencryptedLogin = true
+        #expect(agreed.settings(serverPassword: "sesame").allowPasswordWithoutTls)
+        let read = try JSONDecoder().decode(ServerProfile.self, from: JSONEncoder().encode(agreed))
+        #expect(read.allowsUnencryptedLogin)
+
+        // A file from before the setting existed.
+        let old = Data(#"{"id":"\#(profile.id.uuidString)","host":"irc.example.net","nick":"alice"}"#.utf8)
+        #expect(try !JSONDecoder().decode(ServerProfile.self, from: old).allowsUnencryptedLogin)
+    }
 }

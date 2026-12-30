@@ -32,6 +32,16 @@ public final class Workspace {
     /// The allowance covers clocks that disagree and a short loss of the
     /// connection.
     public static let historyAge: TimeInterval = 120
+    /// The servers the user is to be asked about, in the order they came
+    /// up: each has a password and no encryption, and nobody has agreed
+    /// yet to send the one without the other. Answer with
+    /// `answerPasswordQuestion`.
+    public private(set) var passwordQuestions: [UUID] = []
+    /// The server on which a typed password waits for the user's answer,
+    /// if there is one. Answer on its session.
+    public var typedPasswordQuestion: UUID? {
+        servers.profiles.first { sessions[$0.id]?.asksAboutTypedPassword == true }?.id
+    }
     /// What was said lately on every page of every server.
     public let activity = ActivityFeed()
     /// Called with everything another person says on any server, and the
@@ -114,11 +124,44 @@ public final class Workspace {
             session.report("The saved password could not be read: \(String(describing: error))")
             return
         }
+        let hasPassword = !(password ?? "").isEmpty
+        if hasPassword, !profile.useTls, !profile.allowsUnencryptedLogin {
+            // Anybody on the way could read it. The user decides.
+            if !passwordQuestions.contains(id) {
+                passwordQuestions.append(id)
+            }
+            return
+        }
         session.connect(settings: profile.settings(serverPassword: password), joining: profile.channels)
+    }
+
+    /// Takes the user's answer on sending a server's password without
+    /// encryption. A yes is saved with the server, so that it is asked
+    /// once, and the server is connected. A no leaves it unconnected.
+    ///
+    /// Throws when the answer could not be saved. Nothing is connected
+    /// then: the next attempt asks again.
+    public func answerPasswordQuestion(for id: UUID, send: Bool) throws {
+        passwordQuestions.removeAll { $0 == id }
+        guard var profile = servers.profile(id) else { return }
+        guard send else {
+            sessions[id]?.report("Not connected: the password would be sent without encryption.")
+            return
+        }
+        profile.allowsUnencryptedLogin = true
+        try servers.save(profile)
+        connect(id)
     }
 
     public func disconnect(_ id: UUID) {
         sessions[id]?.disconnect()
+    }
+
+    /// Leaves every server, as when the app is about to end. Returns how
+    /// many connections were asked to end.
+    @discardableResult
+    public func disconnectAll() -> Int {
+        sessions.values.reduce(0) { $0 + ($1.disconnect() ? 1 : 0) }
     }
 
     /// Adds a channel to a server: joins it now when connected, shows its
@@ -133,10 +176,10 @@ public final class Workspace {
         guard let name = ChannelName.normalized(typed),
               var profile = servers.profile(id), let session = sessions[id]
         else { return false }
-        let page = BufferID(name: name)
+        let page = session.pageID(for: name)
         session.join(name)
         select(Place(server: id, buffer: page))
-        if !profile.channels.contains(where: { BufferID(name: $0) == page }) {
+        if !profile.channels.contains(where: { session.pageID(for: $0) == page }) {
             profile.channels.append(name)
             try servers.save(profile)
         }
@@ -152,7 +195,7 @@ public final class Workspace {
         guard place.buffer != .server, let session = sessions[place.server] else { return }
         session.close(place.buffer)
         guard var profile = servers.profile(place.server) else { return }
-        let kept = profile.channels.filter { BufferID(name: $0) != place.buffer }
+        let kept = profile.channels.filter { session.pageID(for: $0) != place.buffer }
         if kept != profile.channels {
             profile.channels = kept
             try servers.save(profile)
@@ -172,9 +215,19 @@ public final class Workspace {
         }
     }
 
-    /// Saves a new or changed server. A new one is shown at once.
+    /// Saves a new or changed server. A new one is shown at once. Whether
+    /// its password may be sent without encryption stays as it was saved,
+    /// unless the address changed: then it is to be asked again.
     public func save(_ profile: ServerProfile, password: PasswordChange = .keep) throws {
-        let isNew = servers.profile(profile.id) == nil
+        var profile = profile
+        let saved = servers.profile(profile.id)
+        let isNew = saved == nil
+        if let saved {
+            // The form to edit a server knows nothing of what was agreed
+            // to; that was sending the password to the saved address.
+            let sameAddress = saved.host == profile.host && saved.port == profile.port
+            profile.allowsUnencryptedLogin = sameAddress && saved.allowsUnencryptedLogin
+        }
         defer {
             // The server may have been saved even when its password was not.
             matchSessionsToServers()
@@ -236,5 +289,6 @@ public final class Workspace {
         if let id = selectedServer, sessions[id] == nil {
             selectedServer = nil
         }
+        passwordQuestions.removeAll { !saved.contains($0) }
     }
 }

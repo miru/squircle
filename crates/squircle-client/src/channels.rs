@@ -15,6 +15,10 @@ pub(crate) const MAX_CHANNELS: usize = 1_000;
 /// who come after are not recorded.
 pub(crate) const MAX_MEMBERS: usize = 25_000;
 
+/// The most members recorded for all channels together, the lists being
+/// received included. Each of us in a channel is recorded regardless.
+pub(crate) const MAX_MEMBERS_IN_ALL: usize = 250_000;
+
 /// Someone in a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -138,13 +142,14 @@ impl Channel {
         std::iter::once(&mut self.members).chain(self.incoming.as_mut())
     }
 
-    /// Adds someone without a rank, while there is room. Returns whether
-    /// the members changed.
-    fn add(&mut self, nick: &str) -> bool {
+    /// Adds someone without a rank, while there is room: in the channel,
+    /// and for `room` more in all. Returns whether the members changed.
+    fn add(&mut self, nick: &str, mut room: usize) -> bool {
         let key = self.mapping.fold(nick);
         let mut changed = false;
         for (index, list) in self.lists().enumerate() {
-            if !list.contains_key(&key) && list.len() < MAX_MEMBERS {
+            if room > 0 && !list.contains_key(&key) && list.len() < MAX_MEMBERS {
+                room -= 1;
                 let member = Member {
                     nick: nick.to_owned(),
                     prefixes: String::new(),
@@ -216,8 +221,9 @@ impl Channel {
         changed
     }
 
-    /// Adds the names of one `RPL_NAMREPLY` to the list being received.
-    fn receive_names(&mut self, names: &str, rank_symbols: &str) {
+    /// Adds the names of one `RPL_NAMREPLY` to the list being received, at
+    /// most `room` new ones.
+    fn receive_names(&mut self, names: &str, rank_symbols: &str, mut room: usize) {
         let mapping = self.mapping;
         let incoming = self.incoming.get_or_insert_with(BTreeMap::new);
         for name in names.split(' ') {
@@ -233,7 +239,10 @@ impl Channel {
                 prefixes: in_rank_order(prefixes, rank_symbols),
             };
             let key = mapping.fold(nick);
-            if incoming.len() < MAX_MEMBERS || incoming.contains_key(&key) {
+            if incoming.contains_key(&key) {
+                incoming.insert(key, member);
+            } else if room > 0 && incoming.len() < MAX_MEMBERS {
+                room -= 1;
                 incoming.insert(key, member);
             }
         }
@@ -361,6 +370,17 @@ impl Channels {
         self.joined.len()
     }
 
+    /// How many members are recorded, those of the lists being received
+    /// included.
+    fn members_in_all(&self) -> usize {
+        self.joined
+            .values()
+            .map(|channel| {
+                channel.members.len() + channel.incoming.as_ref().map_or(0, BTreeMap::len)
+            })
+            .sum()
+    }
+
     /// Whether we are in no channel at all.
     pub fn is_empty(&self) -> bool {
         self.joined.is_empty()
@@ -400,6 +420,7 @@ impl Channels {
     ) -> Vec<Change> {
         let mut changes = Vec::new();
         let params = &message.params;
+        let room = |known: &Self| MAX_MEMBERS_IN_ALL.saturating_sub(known.members_in_all());
         let source = message.source.as_ref().map(|source| source.name.as_str());
 
         match message.command.as_str() {
@@ -410,15 +431,17 @@ impl Channels {
                 };
                 for name in names.split(',').filter(|name| !name.is_empty()) {
                     let key = self.mapping.fold(name);
+                    let room = room(self);
                     if self.mapping.eq(nick, own_nick) {
                         if !self.joined.contains_key(&key) && self.joined.len() < MAX_CHANNELS {
                             let mut channel = Channel::new(name, self.mapping);
-                            channel.add(nick);
+                            // Us, for whom there is always room.
+                            channel.add(nick, 1);
                             self.joined.insert(key, channel);
                             changes.push(Change::Joined(name.to_owned()));
                         }
                     } else if let Some(channel) = self.joined.get_mut(&key)
-                        && channel.add(nick)
+                        && channel.add(nick, room)
                     {
                         let delta = Delta {
                             removed: Vec::new(),
@@ -472,10 +495,11 @@ impl Channels {
             }
             "353" => {
                 // 353 <me> <symbol> <channel> :<names>
+                let room = room(self);
                 if let [_, .., name, names] = params.as_slice()
                     && let Some(channel) = self.joined.get_mut(&self.mapping.fold(name))
                 {
-                    channel.receive_names(names, isupport.prefix().1);
+                    channel.receive_names(names, isupport.prefix().1, room);
                 }
             }
             "366" => {
@@ -1049,6 +1073,43 @@ mod tests {
         let channel = fixture.channels.get("#rust").unwrap();
         assert_eq!(channel.member_count(), MAX_MEMBERS);
         assert!(channel.member("n0").is_some());
+    }
+
+    #[test]
+    fn all_channels_together_do_not_take_members_without_end() {
+        let mut fixture = Fixture::new();
+        let in_all = |fixture: &Fixture| -> usize {
+            fixture.channels.iter().map(Channel::member_count).sum()
+        };
+        // Two more channels than there is room for, each as full as it may be.
+        let channels = MAX_MEMBERS_IN_ALL / MAX_MEMBERS + 2;
+        for channel in 0..channels {
+            fixture.feed(&format!(":alice!a@host JOIN #c{channel}"));
+            for first in (0..MAX_MEMBERS).step_by(100) {
+                let names: Vec<String> = (first..first + 100).map(|n| format!("n{n}")).collect();
+                fixture.feed(&format!(
+                    ":srv 353 alice = #c{channel} :{}",
+                    names.join(" ")
+                ));
+            }
+            // Every other list is never finished.
+            if channel % 2 == 0 {
+                fixture.feed(&format!(":srv 366 alice #c{channel} :End"));
+            }
+        }
+        assert!(fixture.channels.members_in_all() <= MAX_MEMBERS_IN_ALL + channels);
+        assert!(in_all(&fixture) <= MAX_MEMBERS_IN_ALL);
+
+        // Nobody else is taken in, but a channel we join has us in it.
+        fixture.feed(":zoe!z@host JOIN #c0");
+        assert!(fixture.channels.get("#c0").unwrap().member("zoe").is_none());
+        fixture.feed(":alice!a@host JOIN #mine");
+        assert_eq!(fixture.members("#mine"), ["alice"]);
+
+        // Leaving a full channel makes room.
+        fixture.feed(":alice!a@host PART #c0");
+        fixture.feed(":zoe!z@host JOIN #mine");
+        assert_eq!(fixture.members("#mine"), ["alice", "zoe"]);
     }
 
     #[test]

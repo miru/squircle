@@ -14,6 +14,14 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- The up and down arrow keys bring back what was sent from the page before. A page keeps a
+  hundred lines, and none of it is saved
+- Tab finishes a nickname or a channel's name that was begun
+- At most 250,000 members are recorded for all channels together, so that a malicious server
+  cannot use up the memory
+- There are at most ten notifications in ten seconds, counted apart for what is meant for
+  you and what is not. The messages beyond that are on their pages all the same
+- Tests give every command to a small IRC server on the same machine and check its answers
 - The commands that start with `/` can be given without typing them (the user's instruction):
   from the button to the left of the input field, from the Server, Channel and Conversation
   menus in the menu bar, and by right-clicking in the list on the left and in the list of

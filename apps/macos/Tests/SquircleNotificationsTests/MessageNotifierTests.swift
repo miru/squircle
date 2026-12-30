@@ -195,4 +195,32 @@ private final class Setup {
         setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
         #expect(setup.posted.map(\.playsSound) == [false, true])
     }
+
+    @Test func thereAreOnlySoManyNotificationsInAWhile() {
+        let setup = Setup()
+        let most = MessageNotifier.mostInAWhile
+        for number in 0..<most + 5 {
+            setup.notifier.received(said(in: "#c\(number)"), on: cafe)
+        }
+        #expect(setup.posted.count == most)
+        // What is meant for us is not crowded out by the rest, but is
+        // counted as well: anybody can write to us.
+        for number in 0..<most + 5 {
+            setup.notifier.received(said(in: "u\(number)", isChannel: false), on: cafe)
+        }
+        #expect(setup.posted.count == most * 2)
+
+        setup.time += MessageNotifier.aWhile + 0.1
+        setup.notifier.received(said(), on: cafe)
+        setup.notifier.received(said(in: "bob", isChannel: false), on: cafe)
+        #expect(setup.posted.count == most * 2 + 2)
+    }
+
+    @Test func aClockSetBackDoesNotSilenceNotifications() {
+        let setup = Setup()
+        for _ in 0..<MessageNotifier.mostInAWhile { setup.notifier.received(said(), on: cafe) }
+        setup.time -= 3600
+        setup.notifier.received(said(), on: cafe)
+        #expect(setup.posted.count == MessageNotifier.mostInAWhile + 1)
+    }
 }

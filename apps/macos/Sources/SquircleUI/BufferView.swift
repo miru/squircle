@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SquircleSession
 import SquircleSettings
@@ -12,6 +13,9 @@ struct BufferView: View {
     let place: Workspace.Place
     /// What is being typed on this page and has not been sent.
     @Binding var input: String
+    /// What was sent from this page.
+    @Binding var history: InputHistory
+    @State private var completion = NameCompletion()
 
     @FocusState private var inputFocused: Bool
 
@@ -81,6 +85,9 @@ struct BufferView: View {
                     .font(font)
                     .focused($inputFocused)
                     .onSubmit(send)
+                    .onKeyPress(keys: [.upArrow, .downArrow, .tab], phases: [.down, .repeat]) {
+                        pressed($0)
+                    }
             }
             .padding(8)
         }
@@ -138,7 +145,54 @@ struct BufferView: View {
 
     private func send() {
         // Text that is too long to send stays, to be shortened.
-        if model.submit(input) { input = "" }
+        let line = input
+        if model.submit(line) {
+            input = ""
+            history.add(line)
+        }
+    }
+
+    /// Up and down go through what was sent before, and Tab finishes a
+    /// name. Whatever finds nothing to do leaves the key to macOS.
+    private func pressed(_ press: KeyPress) -> KeyPress.Result {
+        // While a Japanese word is being converted, the keys choose among
+        // its candidates. An arrow key always comes with modifiers of its
+        // own, so only those that are held down are looked for.
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+              !editor.hasMarkedText(),
+              press.modifiers.isDisjoint(with: [.shift, .control, .option, .command])
+        else { return .ignored }
+        switch press.key {
+        case .upArrow:
+            guard let line = history.older(than: input) else { return .ignored }
+            show(line, cursor: line.utf16.count, in: editor)
+        case .downArrow:
+            guard let line = history.newer() else { return .ignored }
+            show(line, cursor: line.utf16.count, in: editor)
+        case .tab:
+            let selected = editor.selectedRange()
+            guard selected.length == 0, let found = completion.next(
+                in: editor.string, cursor: selected.location, among: names, rule: model.nameCase
+            ) else { return .ignored }
+            show(found.text, cursor: found.cursor, in: editor)
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+
+    /// The names that Tab finishes: who is here, and the channels.
+    private var names: [String] {
+        let people = buffer.kind == .query ? [buffer.name] : buffer.members.map(\.nick)
+        return people + model.buffers.filter { $0.kind == .channel }.map(\.name)
+    }
+
+    /// Puts text into the field the way typing does, so that it can be
+    /// undone.
+    private func show(_ text: String, cursor: Int, in editor: NSTextView) {
+        let all = NSRange(location: 0, length: editor.string.utf16.count)
+        editor.insertText(text, replacementRange: all)
+        editor.setSelectedRange(NSRange(location: cursor, length: 0))
     }
 }
 

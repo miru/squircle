@@ -68,6 +68,13 @@ Start with `//` to say text that itself starts with `/`.
 Text too long for one message is sent as up to five. Longer text is not sent, and stays in
 the input field.
 
+### Keys that help with typing
+
+- `↑` and `↓` bring back what you sent from the page before. It is forgotten when the app
+  quits
+- `Tab` finishes a nickname or a channel's name you have begun; press it again for the next
+  one that fits
+
 ### Without typing commands
 
 The commands in the table, and `/join`, `/nick`, `/mode` and `/whois`, can also be given from

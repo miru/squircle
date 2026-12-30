@@ -1,0 +1,169 @@
+import SquircleCore
+import SquircleSession
+import SquircleTestSupport
+import Testing
+
+/// A model that the server has welcomed as `alice`, in `#rust` with bob.
+@MainActor
+private func modelInRust(pagesKept: Int = 500) async -> (ConnectionModel, FakeConnection) {
+    let fake = FakeConnection()
+    let model = ConnectionModel(open: { _, _ in fake }, pagesKept: pagesKept)
+    model.connect(settings: settings(), joining: [])
+    model.onEvent(event: .registered(nick: "alice"))
+    model.onEvent(event: received(from: "alice", "JOIN", "#rust"))
+    model.onEvent(event: .channelJoined(channel: "#rust"))
+    model.onEvent(event: .membersChanged(channel: "#rust", members: [
+        ChannelMember(nick: "Bob", prefixes: "@"),
+        ChannelMember(nick: "alice", prefixes: ""),
+    ]))
+    _ = await waitUntil { model.buffer(named: "#rust")?.members.count == 2 }
+    return (model, fake)
+}
+
+@MainActor
+private func texts(_ model: ConnectionModel, in name: String) -> [String] {
+    model.buffer(named: name)?.lines.map(\.text) ?? []
+}
+
+@MainActor
+private func serverTexts(_ model: ConnectionModel) -> [String] {
+    model.buffers[0].lines.map(\.text)
+}
+
+@Suite @MainActor struct ConversationTests {
+    // /me, /msg and /query
+
+    @Test func meSendsAnActionAndShowsIt() async {
+        let (model, fake) = await modelInRust()
+        model.select(BufferID(name: "#rust"))
+        model.submit("/me waves")
+        #expect(fake.messages.last == "PRIVMSG #rust \u{1}ACTION waves\u{1}")
+        #expect(texts(model, in: "#rust").last == "* alice waves")
+    }
+
+    @Test func anActionCannotEndItselfEarly() async {
+        let (model, fake) = await modelInRust()
+        model.select(BufferID(name: "#rust"))
+        model.submit("/me waves\u{1} more")
+        #expect(fake.messages.last == "PRIVMSG #rust \u{1}ACTION waves more\u{1}")
+    }
+
+    @Test func msgSendsWithoutShowingTheWords() async {
+        let (model, fake) = await modelInRust()
+        model.select(BufferID(name: "#rust"))
+        model.submit("/msg NickServ identify sesame")
+        #expect(fake.messages.last == "PRIVMSG NickServ identify sesame")
+        // It can carry a password: no page shows it, and none is made.
+        #expect(model.buffer(named: "NickServ") == nil)
+        let everything = model.buffers.flatMap { $0.lines.map(\.text) }
+        #expect(!everything.contains { $0.contains("sesame") })
+        #expect(texts(model, in: "#rust").last == "Message sent to NickServ.")
+    }
+
+    @Test func queryOpensThePageAndSaysTheWordsThere() async {
+        let (model, fake) = await modelInRust()
+        model.submit("/query bob")
+        #expect(model.selected.name == "bob")
+        #expect(model.selected.kind == .query)
+        #expect(fake.messages.last != "PRIVMSG bob")
+
+        model.select(.server)
+        model.submit("/query bob hello")
+        #expect(model.selected.name == "bob")
+        #expect(fake.messages.last == "PRIVMSG bob hello")
+        #expect(texts(model, in: "bob") == ["<alice> hello"])
+    }
+
+    @Test func aCommandUsedWronglySaysHowItIsUsed() async {
+        let (model, fake) = await modelInRust()
+        let sent = fake.messages.count
+        model.submit("/msg bob")
+        #expect(fake.messages.count == sent)
+        #expect(fake.lines.isEmpty)
+        #expect(serverTexts(model).last == "Usage: /msg <name> <message>")
+    }
+
+    // Others leaving the server and changing their names
+
+    @Test func someoneQuittingIsShownInTheChannelsTheyWereIn() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "alice", "JOIN", "#go"))
+        model.onEvent(event: .channelJoined(channel: "#go"))
+        model.onEvent(event: received(from: "bob", "QUIT", "gone fishing"))
+        model.onEvent(event: .membersChanged(channel: "#rust", members: [
+            ChannelMember(nick: "alice", prefixes: ""),
+        ]))
+        _ = await waitUntil { model.buffer(named: "#rust")?.members.count == 1 }
+        #expect(texts(model, in: "#rust").last == "bob quit (gone fishing)")
+        #expect(model.buffer(named: "#rust")?.lines.last?.kind == .event)
+        // Bob was not in #go.
+        #expect(!texts(model, in: "#go").contains { $0.contains("quit") })
+        // It is not something said: nothing counts as unread.
+        #expect(model.buffer(named: "#rust")?.unread == 0)
+    }
+
+    @Test func someoneQuittingIsShownInTheConversationWithThem() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "hi"))
+        model.onEvent(event: received(from: "carol", "QUIT"))
+        _ = await waitUntil { texts(model, in: "carol").count == 2 }
+        #expect(texts(model, in: "carol") == ["<carol> hi", "carol quit"])
+    }
+
+    @Test func someoneUnknownQuittingShowsNothingAndMakesNoPage() async {
+        let (model, _) = await modelInRust()
+        let pages = model.buffers.count
+        model.onEvent(event: received(from: "mallory", "QUIT", "bye"))
+        model.onEvent(event: received(from: "bob", "PRIVMSG", "#rust", "mark"))
+        _ = await waitUntil { texts(model, in: "#rust").last == "<bob> mark" }
+        #expect(model.buffers.count == pages)
+        let everything = model.buffers.flatMap { $0.lines.map(\.text) }
+        #expect(!everything.contains { $0.contains("mallory") })
+    }
+
+    @Test func someoneChangingTheirNameIsShownWhereTheyAre() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(from: "bob", "NICK", "robert"))
+        _ = await waitUntil { texts(model, in: "#rust").last?.contains("robert") == true }
+        #expect(texts(model, in: "#rust").last == "bob is now known as robert")
+    }
+
+    // Colours and other formatting
+
+    @Test func formattingCodesAreNotShown() async {
+        let (model, _) = await modelInRust()
+        model.onEvent(event: received(
+            from: "bob", "PRIVMSG", "#rust", "\u{2}bold\u{2} \u{3}4,12red\u{3} \u{1F}plain\u{F}"
+        ))
+        model.onEvent(event: .topicChanged(channel: "#rust", topic: "\u{3}04Welcome\u{F}!"))
+        _ = await waitUntil { model.buffer(named: "#rust")?.topic != nil }
+        #expect(texts(model, in: "#rust").last == "<bob> bold red plain")
+        #expect(model.buffer(named: "#rust")?.topic == "Welcome!")
+    }
+
+    // A limit on the pages the network can make
+
+    @Test func theNetworkCannotMakePagesWithoutEnd() async {
+        // The server's page, #rust, and room for one more.
+        let (model, _) = await modelInRust(pagesKept: 3)
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "one"))
+        model.onEvent(event: received(from: "dave", "PRIVMSG", "alice", "two"))
+        model.onEvent(event: received(from: "erin", "PRIVMSG", "#elsewhere", "three"))
+        model.onEvent(event: received(from: "carol", "PRIVMSG", "alice", "four"))
+        _ = await waitUntil { texts(model, in: "carol").count == 2 }
+        #expect(model.buffers.count == 3)
+        #expect(texts(model, in: "carol") == ["<carol> one", "<carol> four"])
+        // What had no page left to go to is shown on the server's.
+        let server = serverTexts(model)
+        #expect(server.contains("<dave> two"))
+        #expect(server.contains("[#elsewhere] <erin> three"))
+    }
+
+    @Test func theUserCanStillOpenPagesBeyondTheLimit() async {
+        let (model, _) = await modelInRust(pagesKept: 2)
+        model.submit("/query bob")
+        model.join("#go")
+        #expect(model.buffer(named: "bob") != nil)
+        #expect(model.buffer(named: "#go") != nil)
+    }
+}

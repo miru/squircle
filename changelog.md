@@ -10,6 +10,28 @@ The first release: everything recorded below. It is released as source code only
 macOS; see "Building the macOS app from source" in the [README](README.md). The app is
 not signed with a Developer ID and not notarised.
 
+## 2026-12-30
+
+Changes after 0.1.0, not released yet.
+
+- The input field understands `/me`, `/msg` and `/query`. `/me waves` is sent as an action
+  on the page being read. `/msg name text` sends the text to a person or a channel without
+  showing it on any page and without making a page, because this is how passwords are
+  given to a network's services. `/query name` opens the conversation with a person, and
+  says what follows the name there. A command used the wrong way is answered with one
+  line that says how it is used. Every other command is still sent to the server as typed.
+- When somebody leaves the server (QUIT) or changes their nickname, the channels they are
+  in and the conversation with them now say so. Neither was shown before.
+- The control characters for colours, bold and other formatting are removed from every
+  line of a page and from the topic. They used to be shown as they came. The formatting
+  itself (colouring the text, making it bold) is not drawn yet.
+- A notification sound is not played until 3 seconds after the one before; notifications
+  in between are shown without it. A burst of private messages or mentions can no longer
+  keep the sound playing.
+- What comes from the network can make at most 500 pages on one connection. After that,
+  words that would need a new page are shown on the server's page, so that messages under
+  endless new names cannot make pages without end. Pages the user opens are not limited.
+
 ## 2026-12-27
 
 - The repository is public (the user published it), and GitHub Actions is back: it runs

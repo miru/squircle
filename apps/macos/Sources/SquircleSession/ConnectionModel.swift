@@ -48,6 +48,7 @@ public final class ConnectionModel: IrcConnectionListener {
 
     @ObservationIgnored private let open: ConnectionOpener
     @ObservationIgnored private let linesKeptPerBuffer: Int
+    @ObservationIgnored private let pagesKept: Int
     @ObservationIgnored private var connection: (any ConnectionHandle)?
     @ObservationIgnored private var pump: Task<Void, Never>?
     @ObservationIgnored private nonisolated let events: AsyncStream<ConnectionEvent>.Continuation
@@ -73,17 +74,24 @@ public final class ConnectionModel: IrcConnectionListener {
     ///   - open: Opens the connection. Tests pass a stand-in.
     ///   - linesKeptPerBuffer: How many lines a page keeps; older ones are
     ///     dropped, so that a long session does not grow without end.
+    ///   - pagesKept: How many pages what comes from the network can make.
+    ///     Once there are this many, what would need a new page is shown
+    ///     on the server's page instead, so that messages under endless
+    ///     new names do not make pages without end. The user can still
+    ///     open more.
     ///   - now: The time. Tests pass a clock of their own.
     public init(
         open: @escaping ConnectionOpener = { settings, listener in
             try IrcConnection.open(settings: settings, listener: listener)
         },
         linesKeptPerBuffer: Int = 5000,
+        pagesKept: Int = 500,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.open = open
         self.now = now
         self.linesKeptPerBuffer = max(1, linesKeptPerBuffer)
+        self.pagesKept = max(1, pagesKept)
         let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
         events = continuation
         pump = Task { [weak self] in
@@ -267,18 +275,34 @@ public final class ConnectionModel: IrcConnectionListener {
                 try connection.sendRaw(line: line)
                 stopLeaving(channelsJoinedBy: line)
             case .message(let destination, let text):
+                try say(text, to: destination, on: page.id, with: connection)
+            case .action(let destination, let text):
+                // The character that ends an action cannot be part of one.
+                let words = text.filter { $0 != "\u{1}" }
+                try connection.send(message: IrcMessage(
+                    tags: [],
+                    source: nil,
+                    command: "PRIVMSG",
+                    params: [destination, "\u{1}ACTION \(words)\u{1}"]
+                ))
+                showSaid("* \(nick) \(words)", on: page.id)
+            case .quietMessage(let destination, let text):
+                // Not shown, and no page is made: it can carry a password.
                 try connection.send(message: IrcMessage(
                     tags: [],
                     source: nil,
                     command: "PRIVMSG",
                     params: [destination, text]
                 ))
-                // The server does not send our own words back to us.
-                let line = DisplayText.singleLine("<\(nick)> \(text)")
-                add(.message, line, to: page.id)
-                onUtterance?(Utterance(
-                    buffer: page.id, bufferName: page.name, text: line, sentAt: nil
-                ))
+                add(.status, "Message sent to \(destination).", to: page.id)
+            case .query(let name, let text):
+                let id = buffers[ensureBuffer(named: name)].id
+                select(id)
+                if let text {
+                    try say(text, to: name, on: id, with: connection)
+                }
+            case .usage(let usage):
+                add(.error, "Usage: \(usage)", to: page.id)
             case .missingTarget:
                 add(
                     .error,
@@ -287,8 +311,32 @@ public final class ConnectionModel: IrcConnectionListener {
                 )
             }
         } catch {
-            add(.error, "Could not send: \(String(describing: error))", to: page.id)
+            add(.error, "Could not send: \(String(describing: error))", to: selectedID)
         }
+    }
+
+    /// Says `text` to a channel or person and shows it on a page.
+    private func say(
+        _ text: String, to destination: String, on id: BufferID, with connection: any ConnectionHandle
+    ) throws {
+        try connection.send(message: IrcMessage(
+            tags: [],
+            source: nil,
+            command: "PRIVMSG",
+            params: [destination, text]
+        ))
+        showSaid("<\(nick)> \(text)", on: id)
+    }
+
+    /// Shows our own words on a page: the server does not send them back
+    /// to us.
+    private func showSaid(_ words: String, on id: BufferID) {
+        guard let slot = position(of: id) else { return }
+        let line = DisplayText.singleLine(words)
+        add(.message, line, to: id)
+        onUtterance?(Utterance(
+            buffer: id, bufferName: buffers[slot].name, text: line, sentAt: nil
+        ))
     }
 
     /// Leaves the server, or stops trying to get back to it. The connection
@@ -367,7 +415,7 @@ public final class ConnectionModel: IrcConnectionListener {
                 buffers[slot].members = []
             }
         case .topicChanged(let channel, let topic):
-            buffers[ensureBuffer(named: channel)].topic = topic.map(DisplayText.singleLine)
+            buffers[ensureBuffer(named: channel)].topic = topic.map(IncomingMessage.plain)
         case .membersChanged(let channel, let members):
             // Only for a page that is there: the list of a channel whose
             // page the user removed is of no use, and makes no page.
@@ -414,10 +462,12 @@ public final class ConnectionModel: IrcConnectionListener {
     }
 
     private func show(_ message: IrcMessage) {
-        guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
         let sentAt = ServerTime.of(message)
-        // As the page shows it, which is also how it is told to others.
-        let text = DisplayText.singleLine(routed.text)
+        if showsElsewhere(message, sentAt: sentAt) { return }
+        guard let routed = MessageRouter.route(message, ownNick: nick) else { return }
+        // As the page shows it, which is also how it is told to others:
+        // one line, without the codes for colours, bold and the like.
+        let text = IncomingMessage.plain(routed.text)
         switch routed.destination {
         case .server:
             add(routed.kind, text, to: .server, sentAt: sentAt)
@@ -425,6 +475,13 @@ public final class ConnectionModel: IrcConnectionListener {
             let id = BufferID(name: name)
             if leaving.contains(id), position(of: id) == nil {
                 // Said in a channel whose page the user has just removed.
+                return
+            }
+            if position(of: id) == nil, buffers.count >= pagesKept {
+                // No more pages are made for what the network sends. A
+                // person's name already stands in the line.
+                let place = MessageRouter.isChannel(name) ? "[\(name)] " : ""
+                add(routed.kind, place + text, to: .server, sentAt: sentAt)
                 return
             }
             let slot = ensureBuffer(named: name)
@@ -450,6 +507,41 @@ public final class ConnectionModel: IrcConnectionListener {
                 onIncomingMessage(incoming)
             }
         }
+    }
+
+    /// Shows that someone left the server or took another name, on the
+    /// pages of the channels they are in and of the conversation with
+    /// them. Returns whether `message` was one of those two.
+    ///
+    /// The core reports the message before it changes who is in which
+    /// channel, so the lists here still hold the person.
+    private func showsElsewhere(_ message: IrcMessage, sentAt: Date?) -> Bool {
+        let command = message.command.uppercased()
+        guard command == "QUIT" || command == "NICK", let who = message.source?.name else {
+            return false
+        }
+        let text: String
+        if command == "QUIT" {
+            let reason = message.params.first ?? ""
+            text = reason.isEmpty ? "\(who) quit" : "\(who) quit (\(reason))"
+        } else {
+            guard let new = message.params.first, !new.isEmpty else { return true }
+            text = "\(who) is now known as \(new)"
+        }
+        let line = IncomingMessage.plain(text)
+        let name = who.lowercased()
+        let conversation = BufferID(name: who)
+        for page in buffers {
+            let concerned = switch page.kind {
+            case .channel: page.members.contains { $0.nick.lowercased() == name }
+            case .query: page.id == conversation
+            case .server: false
+            }
+            if concerned {
+                add(.event, line, to: page.id, sentAt: sentAt)
+            }
+        }
+        return true
     }
 
     private func joinChannelsAskedFor() {

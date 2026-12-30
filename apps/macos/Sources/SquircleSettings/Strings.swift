@@ -26,6 +26,9 @@ public enum TextKey: CaseIterable, Sendable {
     case editServer
     case deleteServer
     case deleteServerNote
+    case sendPasswordAnyway
+    case doNotConnect
+    case passwordWithoutTlsNote
     case save
     case cancel
     case delete
@@ -197,6 +200,14 @@ public struct Strings: Equatable, Sendable {
         }
     }
 
+    /// Asks whether to send a server's password without encryption.
+    public func passwordWithoutTlsQuestion(name: String) -> String {
+        switch language {
+        case .english: "Send the password for “\(name)” without encryption?"
+        case .japanese: "「\(name)」のパスワードを暗号化なしで送りますか？"
+        }
+    }
+
     /// A server could not be saved.
     public func notSaved(reason: String) -> String {
         switch language {
@@ -300,6 +311,10 @@ public struct Strings: Equatable, Sendable {
         case .editServer: "Edit Server…"
         case .deleteServer: "Delete Server…"
         case .deleteServerNote: "Its saved password and what was said on its pages go with it."
+        case .sendPasswordAnyway: "Send the Password"
+        case .doNotConnect: "Don’t Connect"
+        case .passwordWithoutTlsNote:
+            "This server is set up without TLS, so the connection is not encrypted and anybody on the way can read the password. Once you agree, Squircle does not ask again for this server."
         case .save: "Save"
         case .cancel: "Cancel"
         case .delete: "Delete"
@@ -410,6 +425,10 @@ public struct Strings: Equatable, Sendable {
         case .editServer: "サーバーを編集…"
         case .deleteServer: "サーバーを削除…"
         case .deleteServerNote: "保存したパスワードと、このサーバーのページの内容も消えます。"
+        case .sendPasswordAnyway: "パスワードを送る"
+        case .doNotConnect: "接続しない"
+        case .passwordWithoutTlsNote:
+            "このサーバーは TLS を使わない設定なので、通信は暗号化されず、途中の誰でもパスワードを読めます。一度了承すると、このサーバーについては次から確認しません。"
         case .save: "保存"
         case .cancel: "キャンセル"
         case .delete: "削除"

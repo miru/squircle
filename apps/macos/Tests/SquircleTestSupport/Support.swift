@@ -89,7 +89,8 @@ public func settings(port: UInt16 = 6667, nick: String = "alice") -> ConnectionS
         account: nil,
         sendEncoding: nil,
         receiveEncoding: nil,
-        reconnect: false
+        reconnect: false,
+        allowPasswordWithoutTls: false
     )
 }
 

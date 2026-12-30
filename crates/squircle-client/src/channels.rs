@@ -58,6 +58,9 @@ pub struct Channel {
     /// The list of names being received, until the server says it is
     /// complete.
     incoming: Option<BTreeMap<String, Member>>,
+    /// Whether the server has listed everyone at least once. Until then
+    /// the members are not complete, and their changes are not reported.
+    listed: bool,
 }
 
 impl Channel {
@@ -114,6 +117,18 @@ impl Channel {
             topic: None,
             members: BTreeMap::new(),
             incoming: None,
+            listed: false,
+        }
+    }
+
+    /// Adds a change of the members to `changes`, once the channel has
+    /// been listed. Before that the members are known only in part.
+    fn report(&self, delta: Delta, changes: &mut Vec<Change>) {
+        if self.listed {
+            changes.push(Change::Members {
+                channel: self.name.clone(),
+                delta,
+            });
         }
     }
 
@@ -141,36 +156,46 @@ impl Channel {
         changed
     }
 
-    /// Removes someone. Returns whether the members changed.
-    fn remove(&mut self, nick: &str) -> bool {
+    /// Removes someone. Returns the nickname they were known under, when
+    /// the members changed.
+    fn remove(&mut self, nick: &str) -> Option<String> {
         let key = self.mapping.fold(nick);
-        let mut changed = false;
+        let mut gone = None;
         for (index, list) in self.lists().enumerate() {
-            changed |= list.remove(&key).is_some() && index == 0;
-        }
-        changed
-    }
-
-    /// Gives someone a new nickname. Returns whether the members changed.
-    fn rename(&mut self, old: &str, new: &str) -> bool {
-        let old_key = self.mapping.fold(old);
-        let new_key = self.mapping.fold(new);
-        let mut changed = false;
-        for (index, list) in self.lists().enumerate() {
-            if let Some(mut member) = list.remove(&old_key) {
-                new.clone_into(&mut member.nick);
-                list.insert(new_key.clone(), member);
-                changed |= index == 0;
+            if let Some(member) = list.remove(&key)
+                && index == 0
+            {
+                gone = Some(member.nick);
             }
         }
-        changed
+        gone
+    }
+
+    /// Gives someone a new nickname. Returns the nicknames that are gone
+    /// from the members: the old one, and that of anybody who was known
+    /// under the new one. Empty when the members did not change.
+    fn rename(&mut self, old: &str, new: &str) -> Vec<String> {
+        let old_key = self.mapping.fold(old);
+        let new_key = self.mapping.fold(new);
+        let mut gone = Vec::new();
+        for (index, list) in self.lists().enumerate() {
+            if let Some(mut member) = list.remove(&old_key) {
+                let old_nick = std::mem::replace(&mut member.nick, new.to_owned());
+                let displaced = list.insert(new_key.clone(), member);
+                if index == 0 {
+                    gone.push(old_nick);
+                    gone.extend(displaced.map(|member| member.nick));
+                }
+            }
+        }
+        gone
     }
 
     /// Gives or takes a rank. `order` lists every rank symbol, highest
-    /// first. Returns whether the members changed.
-    fn set_rank(&mut self, nick: &str, symbol: char, give: bool, order: &str) -> bool {
+    /// first. Returns the member's nickname when the members changed.
+    fn set_rank(&mut self, nick: &str, symbol: char, give: bool, order: &str) -> Option<String> {
         let key = self.mapping.fold(nick);
-        let mut changed = false;
+        let mut changed = None;
         for (index, list) in self.lists().enumerate() {
             let Some(member) = list.get_mut(&key) else {
                 continue;
@@ -184,7 +209,9 @@ impl Channel {
             } else {
                 continue;
             }
-            changed |= index == 0;
+            if index == 0 {
+                changed = Some(member.nick.clone());
+            }
         }
         changed
     }
@@ -213,13 +240,19 @@ impl Channel {
     }
 
     /// Reads the changes of rank out of a `MODE` message's mode string and
-    /// arguments. Returns whether the members changed.
-    fn apply_modes(&mut self, modes: &str, arguments: &[String], isupport: &Isupport) -> bool {
+    /// arguments. Returns the nicknames of the members whose rank changed,
+    /// each once.
+    fn apply_modes(
+        &mut self,
+        modes: &str,
+        arguments: &[String],
+        isupport: &Isupport,
+    ) -> Vec<String> {
         let (rank_modes, rank_symbols) = isupport.prefix();
         let [list, always, when_set, _] = isupport.chanmodes();
         let mut arguments = arguments.iter();
         let mut give = true;
-        let mut changed = false;
+        let mut changed: Vec<String> = Vec::new();
         for mode in modes.chars() {
             match mode {
                 '+' => give = true,
@@ -231,7 +264,11 @@ impl Channel {
                         let Some(nick) = arguments.next() else {
                             break;
                         };
-                        changed |= self.set_rank(nick, symbol, give, rank_symbols);
+                        if let Some(nick) = self.set_rank(nick, symbol, give, rank_symbols)
+                            && !changed.contains(&nick)
+                        {
+                            changed.push(nick);
+                        }
                     } else if list.contains(mode)
                         || always.contains(mode)
                         || (give && when_set.contains(mode))
@@ -257,6 +294,26 @@ fn in_rank_order(prefixes: &str, order: &str) -> String {
     symbols.into_iter().collect()
 }
 
+/// How the members of a channel changed, by nickname.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Delta {
+    /// Those who are gone, under the nicknames they were known by.
+    pub(crate) removed: Vec<String>,
+    /// Those who are new, or whose place in the order may have changed,
+    /// under the nicknames they are known by now. Whoever is also among
+    /// `removed` was there before.
+    pub(crate) placed: Vec<String>,
+}
+
+impl Delta {
+    fn removed(nick: String) -> Self {
+        Self {
+            removed: vec![nick],
+            placed: Vec::new(),
+        }
+    }
+}
+
 /// What changed when a message was applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Change {
@@ -264,8 +321,16 @@ pub(crate) enum Change {
     Joined(String),
     /// We are no longer in this channel.
     Left(String),
-    /// The people in this channel, or their ranks, changed.
-    Members(String),
+    /// The server has listed everyone in this channel.
+    Listed(String),
+    /// Some of the people in this channel, or their ranks, changed. Only
+    /// reported once the channel has been listed.
+    Members {
+        /// The channel's name.
+        channel: String,
+        /// Who changed.
+        delta: Delta,
+    },
     /// This channel's topic changed.
     Topic(String),
 }
@@ -355,7 +420,11 @@ impl Channels {
                     } else if let Some(channel) = self.joined.get_mut(&key)
                         && channel.add(nick)
                     {
-                        changes.push(Change::Members(channel.name.clone()));
+                        let delta = Delta {
+                            removed: Vec::new(),
+                            placed: vec![nick.to_owned()],
+                        };
+                        channel.report(delta, &mut changes);
                     }
                 }
             }
@@ -380,8 +449,8 @@ impl Channels {
                     return changes;
                 };
                 for channel in self.joined.values_mut() {
-                    if channel.remove(nick) {
-                        changes.push(Change::Members(channel.name.clone()));
+                    if let Some(gone) = channel.remove(nick) {
+                        channel.report(Delta::removed(gone), &mut changes);
                     }
                 }
             }
@@ -391,8 +460,13 @@ impl Channels {
                     return changes;
                 };
                 for channel in self.joined.values_mut() {
-                    if channel.rename(old, new) {
-                        changes.push(Change::Members(channel.name.clone()));
+                    let removed = channel.rename(old, new);
+                    if !removed.is_empty() {
+                        let delta = Delta {
+                            removed,
+                            placed: vec![new.clone()],
+                        };
+                        channel.report(delta, &mut changes);
                     }
                 }
             }
@@ -413,7 +487,8 @@ impl Channels {
                     && let Some(complete) = channel.incoming.take()
                 {
                     channel.members = complete;
-                    changes.push(Change::Members(channel.name.clone()));
+                    channel.listed = true;
+                    changes.push(Change::Listed(channel.name.clone()));
                 }
             }
             "332" => {
@@ -438,9 +513,15 @@ impl Channels {
                 // :nick!user@host MODE <target> <modes> [<argument>...]
                 if let [name, modes, arguments @ ..] = params.as_slice()
                     && let Some(channel) = self.joined.get_mut(&self.mapping.fold(name))
-                    && channel.apply_modes(modes, arguments, isupport)
                 {
-                    changes.push(Change::Members(channel.name.clone()));
+                    let moved = channel.apply_modes(modes, arguments, isupport);
+                    if !moved.is_empty() {
+                        let delta = Delta {
+                            removed: moved.clone(),
+                            placed: moved,
+                        };
+                        channel.report(delta, &mut changes);
+                    }
                 }
             }
             _ => {}
@@ -456,9 +537,9 @@ impl Channels {
                 changes.push(Change::Left(channel.name));
             }
         } else if let Some(channel) = self.joined.get_mut(&key)
-            && channel.remove(nick)
+            && let Some(gone) = channel.remove(nick)
         {
-            changes.push(Change::Members(channel.name.clone()));
+            channel.report(Delta::removed(gone), changes);
         }
     }
 
@@ -500,7 +581,20 @@ mod tests {
             fixture
         }
 
+        /// What a line changed. Which members changed is left out, so
+        /// that a test can say just that a channel's members did.
         fn feed(&mut self, line: &str) -> Vec<Change> {
+            self.feed_in_full(line)
+                .into_iter()
+                .map(|change| match change {
+                    Change::Members { channel, .. } => members(&channel),
+                    other => other,
+                })
+                .collect()
+        }
+
+        /// What a line changed, with which members changed.
+        fn feed_in_full(&mut self, line: &str) -> Vec<Change> {
             let message = Message::parse(line).unwrap();
             self.channels.handle(&message, self.nick, &self.isupport)
         }
@@ -534,7 +628,25 @@ mod tests {
     }
 
     fn members(name: &str) -> Change {
-        Change::Members(name.to_owned())
+        Change::Members {
+            channel: name.to_owned(),
+            delta: Delta::default(),
+        }
+    }
+
+    fn listed(name: &str) -> Change {
+        Change::Listed(name.to_owned())
+    }
+
+    fn delta(name: &str, removed: &[&str], placed: &[&str]) -> Change {
+        let owned = |nicks: &[&str]| nicks.iter().map(|&nick| nick.to_owned()).collect();
+        Change::Members {
+            channel: name.to_owned(),
+            delta: Delta {
+                removed: owned(removed),
+                placed: owned(placed),
+            },
+        }
     }
 
     fn topic(name: &str) -> Change {
@@ -579,7 +691,7 @@ mod tests {
         assert_eq!(fixture.feed(":srv 353 alice = #rust :+carol"), []);
         assert_eq!(
             fixture.feed(":srv 366 alice #rust :End of /NAMES list."),
-            [members("#rust")]
+            [listed("#rust")]
         );
         assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
         assert_eq!(fixture.channels.get("#rust").unwrap().member_count(), 3);
@@ -937,5 +1049,70 @@ mod tests {
         let channel = fixture.channels.get("#rust").unwrap();
         assert_eq!(channel.member_count(), MAX_MEMBERS);
         assert!(channel.member("n0").is_some());
+    }
+
+    #[test]
+    fn says_which_members_changed() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(
+            fixture.feed_in_full(":dave!d@host JOIN #rust"),
+            [delta("#rust", &[], &["dave"])]
+        );
+        assert_eq!(
+            fixture.feed_in_full(":BOB!b@host PART #rust"),
+            [delta("#rust", &["bob"], &[])]
+        );
+        assert_eq!(
+            fixture.feed_in_full(":carol!c@host NICK caroline"),
+            [delta("#rust", &["carol"], &["caroline"])]
+        );
+        assert_eq!(
+            fixture.feed_in_full(":srv MODE #rust +o-v+v dave caroline dave"),
+            [delta("#rust", &["dave", "caroline"], &["dave", "caroline"])]
+        );
+        assert_eq!(
+            fixture.feed_in_full(":dave!d@host QUIT :bye"),
+            [delta("#rust", &["dave"], &[])]
+        );
+        assert_eq!(
+            fixture.feed_in_full(":alice!a@host KICK #rust caroline"),
+            [delta("#rust", &["caroline"], &[])]
+        );
+    }
+
+    #[test]
+    fn a_new_name_that_someone_else_holds_takes_their_place() {
+        let mut fixture = Fixture::in_rust();
+        assert_eq!(
+            fixture.feed_in_full(":carol!c@host NICK Bob"),
+            [delta("#rust", &["carol", "bob"], &["Bob"])]
+        );
+        assert_eq!(fixture.members("#rust"), ["alice", "+Bob"]);
+    }
+
+    #[test]
+    fn members_are_not_reported_before_the_channel_is_listed() {
+        let mut fixture = Fixture::new();
+        fixture.feed(":alice!a@host JOIN #rust");
+        assert_eq!(fixture.feed_in_full(":bob!b@host JOIN #rust"), []);
+        assert_eq!(fixture.feed_in_full(":srv MODE #rust +o bob"), []);
+        fixture.feed(":srv 353 alice = #rust :alice @bob");
+        assert_eq!(
+            fixture.feed_in_full(":srv 366 alice #rust :End of /NAMES list."),
+            [listed("#rust")]
+        );
+        // What happened before the list arrived is in it all the same.
+        assert_eq!(fixture.members("#rust"), ["alice", "@bob"]);
+        assert_eq!(
+            fixture.feed_in_full(":carol!c@host JOIN #rust"),
+            [delta("#rust", &[], &["carol"])]
+        );
+
+        // A second list is reported as a whole again.
+        fixture.feed(":srv 353 alice = #rust :alice @bob carol");
+        assert_eq!(
+            fixture.feed_in_full(":srv 366 alice #rust :End of /NAMES list."),
+            [listed("#rust")]
+        );
     }
 }

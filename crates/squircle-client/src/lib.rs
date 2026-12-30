@@ -34,4 +34,4 @@ mod session;
 pub use channels::{Channel, Channels, Member};
 pub use config::{Config, SaslPlain};
 pub use isupport::Isupport;
-pub use session::{Actions, AuthFailure, Event, Session};
+pub use session::{Actions, AuthFailure, Event, Placed, Session};

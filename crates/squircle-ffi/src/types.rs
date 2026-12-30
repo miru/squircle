@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use squircle_client::{AuthFailure, Config, Event, Member, SaslPlain};
+use squircle_client::{AuthFailure, Config, Event, Member, Placed, SaslPlain};
 use squircle_engine::{Disconnect, EngineEvent, Policy, Reconnect};
 use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
 use squircle_proto::{Message, Source, Tag};
@@ -41,6 +41,11 @@ pub struct ConnectionSettings {
     /// when the connection is lost or cannot be opened. The wait starts at
     /// a few seconds and grows with each failure, up to a few minutes.
     pub reconnect: bool,
+    /// Whether the server password and the account's password may be sent
+    /// over a connection that is not encrypted, where anybody on the way
+    /// can read them. Without it, settings that hold a password and do not
+    /// use TLS are refused. Set it only once the user has agreed.
+    pub allow_password_without_tls: bool,
 }
 
 /// A length of time in whole seconds, rounded up.
@@ -93,6 +98,10 @@ impl std::fmt::Debug for ConnectionSettings {
             .field("send_encoding", &self.send_encoding)
             .field("receive_encoding", &self.receive_encoding)
             .field("reconnect", &self.reconnect)
+            .field(
+                "allow_password_without_tls",
+                &self.allow_password_without_tls,
+            )
             .finish()
     }
 }
@@ -114,6 +123,17 @@ impl ConnectionSettings {
         }
         if self.nick.trim().is_empty() {
             return Err("the nickname is empty".to_owned());
+        }
+        let has_password = self
+            .server_password
+            .as_ref()
+            .is_some_and(|password| !password.is_empty())
+            || self.account.is_some();
+        if has_password && !self.use_tls && !self.allow_password_without_tls {
+            return Err(
+                "a password would be sent without encryption, and the user has not agreed to that"
+                    .to_owned(),
+            );
         }
         let sending = encoding_label(self.send_encoding.as_deref());
         let reading = encoding_label(self.receive_encoding.as_deref());
@@ -289,8 +309,9 @@ pub enum ConnectionEvent {
         /// The topic now. Absent when there is none.
         topic: Option<String>,
     },
-    /// The people in a channel we are in, or their ranks, changed. First
-    /// reported once the server has listed everyone after we joined.
+    /// The server has listed everyone in a channel we are in: once after
+    /// we joined, and again whenever the list is asked for (`NAMES`). It
+    /// replaces whatever was known of the channel's members.
     MembersChanged {
         /// The channel's name.
         channel: String,
@@ -298,6 +319,23 @@ pub enum ConnectionEvent {
         /// of the highest rank first, and in alphabetical order of
         /// nickname within a rank.
         members: Vec<ChannelMember>,
+    },
+    /// Some of the people in a channel, or their ranks, changed. It is a
+    /// change to the list last given by
+    /// [`ConnectionEvent::MembersChanged`] and the updates since, and is
+    /// reported only after that event: take out everyone in `removed`,
+    /// then put in everyone in `placed`, in the order given. A list that
+    /// did not get every update no longer fits; ask the server for it
+    /// again with `NAMES`.
+    MembersUpdated {
+        /// The channel's name.
+        channel: String,
+        /// The nicknames to take out, written exactly as the list has
+        /// them. Someone whose rank or nickname changed is among them and
+        /// comes back in `placed`.
+        removed: Vec<String>,
+        /// Those to put in, by rising position.
+        placed: Vec<PlacedMember>,
     },
     /// Our own nickname changed after registration.
     NickChanged {
@@ -379,6 +417,25 @@ pub struct ChannelMember {
     pub prefixes: String,
 }
 
+/// A member and where they stand in the list of their channel.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlacedMember {
+    /// The position in the list as it is once every change of the event
+    /// is made, counted from 0.
+    pub index: u32,
+    /// The member.
+    pub member: ChannelMember,
+}
+
+impl From<Placed> for PlacedMember {
+    fn from(placed: Placed) -> Self {
+        Self {
+            index: u32::try_from(placed.index).unwrap_or(u32::MAX),
+            member: placed.member.into(),
+        }
+    }
+}
+
 impl From<Member> for ChannelMember {
     fn from(member: Member) -> Self {
         Self {
@@ -447,6 +504,15 @@ impl ConnectionEvent {
                 channel,
                 members: members.into_iter().map(Into::into).collect(),
             },
+            Event::MembersUpdated {
+                channel,
+                removed,
+                placed,
+            } => Self::MembersUpdated {
+                channel,
+                removed,
+                placed: placed.into_iter().map(Into::into).collect(),
+            },
         })
     }
 }
@@ -469,6 +535,7 @@ mod tests {
             send_encoding: None,
             receive_encoding: None,
             reconnect: false,
+            allow_password_without_tls: false,
         }
     }
 
@@ -586,6 +653,80 @@ mod tests {
     }
 
     #[test]
+    fn a_change_to_the_members_is_passed_on_as_a_change() {
+        let convert = |event| ConnectionEvent::from_engine(EngineEvent::Session(event));
+        assert_eq!(
+            convert(Event::MembersUpdated {
+                channel: "#rust".into(),
+                removed: vec!["bob".into()],
+                placed: vec![Placed {
+                    index: 3,
+                    member: Member::new("robert", "+"),
+                }],
+            }),
+            Some(ConnectionEvent::MembersUpdated {
+                channel: "#rust".into(),
+                removed: vec!["bob".into()],
+                placed: vec![PlacedMember {
+                    index: 3,
+                    member: ChannelMember {
+                        nick: "robert".into(),
+                        prefixes: "+".into()
+                    },
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn a_password_is_not_sent_without_encryption_unless_that_was_allowed() {
+        let plain = || ConnectionSettings {
+            port: 6667,
+            use_tls: false,
+            ..settings()
+        };
+        // Without a password there is nothing to protect.
+        assert!(plain().into_parts().is_ok());
+
+        let with_password = || ConnectionSettings {
+            server_password: Some("secret".into()),
+            ..plain()
+        };
+        let with_account = || ConnectionSettings {
+            account: Some(Account {
+                name: "alice".into(),
+                password: "sesame".into(),
+            }),
+            ..plain()
+        };
+        for refused in [with_password(), with_account()] {
+            let problem = refused.into_parts().unwrap_err();
+            assert!(problem.contains("without encryption"), "{problem}");
+            assert!(!problem.contains("secret") && !problem.contains("sesame"));
+        }
+        // An empty password is none.
+        let empty = ConnectionSettings {
+            server_password: Some(String::new()),
+            ..plain()
+        };
+        assert!(empty.into_parts().is_ok());
+
+        for allowed in [with_password(), with_account()] {
+            let allowed = ConnectionSettings {
+                allow_password_without_tls: true,
+                ..allowed
+            };
+            assert!(allowed.into_parts().is_ok());
+        }
+        // With encryption nothing needs allowing.
+        let encrypted = ConnectionSettings {
+            use_tls: true,
+            ..with_password()
+        };
+        assert!(encrypted.into_parts().is_ok());
+    }
+
+    #[test]
     fn fills_in_defaults() {
         let (options, config) = settings().into_parts().unwrap();
         assert_eq!(options.host, "irc.example.net");
@@ -611,6 +752,7 @@ mod tests {
                 name: "alice".into(),
                 password: "sesame".into(),
             }),
+            allow_password_without_tls: true,
             send_encoding: Some(" ISO-2022-JP ".into()),
             receive_encoding: Some("shift_jis".into()),
             ..settings()

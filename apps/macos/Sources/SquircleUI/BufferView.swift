@@ -31,7 +31,7 @@ struct BufferView: View {
         let calendar = Calendar.current
         VStack(spacing: 0) {
             if let topic = buffer.topic {
-                Text(topic)
+                Text(Links.linked(topic))
                     .font(.callout)
                     .foregroundStyle(colors.secondaryText)
                     .lineLimit(2)
@@ -256,7 +256,7 @@ private struct LineView: View {
                 .foregroundStyle(colors.secondaryText.opacity(0.75))
                 .help(fullTime)
                 .accessibilityLabel(fullTime)
-            Text(line.text)
+            Text(Links.linked(line.text))
                 .font(font)
                 .lineSpacing(spacing)
                 .foregroundStyle(color)

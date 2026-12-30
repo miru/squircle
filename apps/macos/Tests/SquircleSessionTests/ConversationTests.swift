@@ -52,6 +52,7 @@ private func serverTexts(_ model: ConnectionModel) -> [String] {
         let (model, fake) = await modelInRust()
         model.select(BufferID(name: "#rust"))
         model.submit("/msg NickServ identify sesame")
+        model.answerTypedPassword(send: true)
         #expect(fake.messages.last == "PRIVMSG NickServ identify sesame")
         // It can carry a password: no page shows it, and none is made.
         #expect(model.buffer(named: "NickServ") == nil)

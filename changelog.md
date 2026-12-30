@@ -14,6 +14,17 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- Addresses of web pages in messages and topics can be clicked. Only `http` and `https`
+  become links, a link is always exactly the text that is shown, and what could be read as
+  another address (`https://example.com@other.example`, letters of other scripts in the
+  server's name) does not become one
+- What you send is spaced the way RFC 1459 (8.10) describes, so that the server does not
+  throw you out for sending too fast: five messages at once, then one every two seconds.
+  Answers to the server's `PING` and leaving do not wait
+- The channels of a server are joined with few lines instead of a line for each
+- A password you type, such as `/msg NickServ identify …`, is held back on a connection
+  without TLS until you agree (the user's instruction). The app recognises the usual ways of
+  giving one to a network's services and to the server; it cannot recognise every password
 - The up and down arrow keys bring back what was sent from the page before. A page keeps a
   hundred lines, and none of it is saved
 - Tab finishes a nickname or a channel's name that was begun

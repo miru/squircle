@@ -97,6 +97,10 @@ public struct RootView: View {
         } message: { _ in
             Text(strings(.deleteServerNote))
         }
+        .environment(\.openURL, OpenURLAction { url in
+            // Links are only made for these, but this is where it counts.
+            Links.mayOpen(url) ? .systemAction : .discarded
+        })
         .alert(
             strings.passwordWithoutTlsQuestion(
                 name: workspace.passwordQuestions.first
@@ -116,6 +120,26 @@ public struct RootView: View {
             }
         } message: { _ in
             Text(strings(.passwordWithoutTlsNote))
+        }
+        .alert(
+            strings.passwordWithoutTlsQuestion(
+                name: workspace.typedPasswordQuestion
+                    .flatMap { workspace.servers.profile($0)?.displayName } ?? ""
+            ),
+            isPresented: Binding(
+                get: { workspace.typedPasswordQuestion != nil },
+                set: { _ in }
+            ),
+            presenting: workspace.typedPasswordQuestion
+        ) { id in
+            Button(strings(.sendPasswordAnyway), role: .destructive) {
+                workspace.sessions[id]?.answerTypedPassword(send: true)
+            }
+            Button(strings(.doNotSend), role: .cancel) {
+                workspace.sessions[id]?.answerTypedPassword(send: false)
+            }
+        } message: { _ in
+            Text(strings(.typedPasswordNote))
         }
         .alert(
             problem ?? "",

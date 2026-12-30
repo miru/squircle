@@ -87,8 +87,8 @@ private func makeWorkspace(
 
         // Its channels are joined once the server welcomes us.
         workspace.sessions[cafe.id]?.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil(seconds: 3) { recorder.connections.first?.messages.count == 2 })
-        #expect(recorder.connections.first?.messages == ["JOIN #rust", "JOIN #swift"])
+        #expect(await waitUntil(seconds: 3) { recorder.connections.first?.messages.isEmpty == false })
+        #expect(recorder.connections.first?.messages == ["JOIN #rust,#swift"])
     }
 
     @Test func severalServersCanBeConnectedAtTheSameTime() async throws {
@@ -202,7 +202,7 @@ private func makeWorkspace(
         let (workspace, recorder) = try makeWorkspace([cafe, club])
         workspace.connect(cafe.id)
         workspace.sessions[cafe.id]?.onEvent(event: .registered(nick: "alice"))
-        #expect(await waitUntil { recorder.connections.first?.messages.count == 2 })
+        #expect(await waitUntil { recorder.connections.first?.messages.isEmpty == false })
 
         // Typed without its sign, on the server that is not on screen.
         workspace.select(Workspace.Place(server: club.id))

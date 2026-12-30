@@ -29,6 +29,8 @@ public enum TextKey: CaseIterable, Sendable {
     case sendPasswordAnyway
     case doNotConnect
     case passwordWithoutTlsNote
+    case doNotSend
+    case typedPasswordNote
     case save
     case cancel
     case delete
@@ -359,6 +361,9 @@ public struct Strings: Equatable, Sendable {
         case .deleteServerNote: "Its saved password and what was said on its pages go with it."
         case .sendPasswordAnyway: "Send the Password"
         case .doNotConnect: "Don’t Connect"
+        case .doNotSend: "Don’t Send"
+        case .typedPasswordNote:
+            "What you typed seems to hold a password. The connection to this server is not encrypted, so anybody on the way can read it. Squircle asks each time."
         case .passwordWithoutTlsNote:
             "This server is set up without TLS, so the connection is not encrypted and anybody on the way can read the password. Once you agree, Squircle does not ask again for this server."
         case .save: "Save"
@@ -520,6 +525,9 @@ public struct Strings: Equatable, Sendable {
         case .deleteServerNote: "保存したパスワードと、このサーバーのページの内容も消えます。"
         case .sendPasswordAnyway: "パスワードを送る"
         case .doNotConnect: "接続しない"
+        case .doNotSend: "送らない"
+        case .typedPasswordNote:
+            "入力した内容に、パスワードが含まれているようです。このサーバーとの通信は暗号化されないため、途中の誰でも読めます。この確認は毎回出します。"
         case .passwordWithoutTlsNote:
             "このサーバーは TLS を使わない設定なので、通信は暗号化されず、途中の誰でもパスワードを読めます。一度了承すると、このサーバーについては次から確認しません。"
         case .save: "保存"

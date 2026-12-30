@@ -119,8 +119,12 @@ impl IrcConnection {
     }
 }
 
-/// Passes events to the listener on a thread of their own, so that a slow
-/// listener cannot stall the network side.
+/// Passes events to the listener on a thread of their own, so that the
+/// listener's work is not done on the network side's thread.
+///
+/// A listener that is slow to return does hold the connection up in the
+/// end: the engine keeps a limited number of events for it, and reads no
+/// more from the server while that many wait.
 fn deliver(mut events: Events, listener: Arc<dyn IrcConnectionListener>) {
     let spawned = std::thread::Builder::new()
         .name("squircle-events".to_owned())

@@ -85,8 +85,18 @@ impl Default for Reconnect {
     }
 }
 
+/// How many events wait to be taken before the engine stops to wait for
+/// its listener.
+const EVENTS_QUEUED: usize = 256;
+
 /// The stream of events from an engine.
-pub type Events = mpsc::UnboundedReceiver<EngineEvent>;
+///
+/// It holds a limited number of events. While it is full the engine does
+/// nothing else: it reads no more from the server, which is thereby made to
+/// wait, so that a server that talks faster than its listener takes events
+/// cannot fill the memory. Take the events promptly; an engine whose events
+/// are not taken for long is in the end given up by its server.
+pub type Events = mpsc::Receiver<EngineEvent>;
 
 /// Something for the engine to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,12 +289,14 @@ pub fn spawn_with_connection(connection: Connection, config: Config) -> (Handle,
             Start::default(),
         )
         .await;
-        let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+        let _ = events_tx
+            .send(EngineEvent::Disconnected(ended.disconnect))
+            .await;
     });
     (handle, events)
 }
 
-type EventSender = mpsc::UnboundedSender<EngineEvent>;
+type EventSender = mpsc::Sender<EngineEvent>;
 
 fn channels() -> (
     Handle,
@@ -293,7 +305,7 @@ fn channels() -> (
     Events,
 ) {
     let (commands_tx, commands_rx) = mpsc::unbounded_channel();
-    let (events_tx, events_rx) = mpsc::unbounded_channel();
+    let (events_tx, events_rx) = mpsc::channel(EVENTS_QUEUED);
     (
         Handle {
             commands: commands_tx,
@@ -363,10 +375,12 @@ async fn supervise<C, F, R, W>(
             }
             Err(error) => {
                 for message in held {
-                    let _ = events.send(EngineEvent::SendFailed {
-                        message,
-                        failure: SendFailure::NotConnected,
-                    });
+                    let _ = events
+                        .send(EngineEvent::SendFailed {
+                            message,
+                            failure: SendFailure::NotConnected,
+                        })
+                        .await;
                 }
                 (Disconnect::ConnectFailed(error), None)
             }
@@ -396,10 +410,12 @@ async fn supervise<C, F, R, W>(
         }
         let retry_in = *delay;
         *delay = delay.saturating_mul(2).min(reconnect.longest_delay);
-        let _ = events.send(EngineEvent::Lost {
-            disconnect,
-            retry_in,
-        });
+        let _ = events
+            .send(EngineEvent::Lost {
+                disconnect,
+                retry_in,
+            })
+            .await;
 
         // Wait. There is nowhere to send anything, and leaving is easy.
         let retry_at = Instant::now() + retry_in;
@@ -411,16 +427,16 @@ async fn supervise<C, F, R, W>(
                         let _ = events.send(EngineEvent::SendFailed {
                             message,
                             failure: SendFailure::NotConnected,
-                        });
+                        }).await;
                     }
                     Some(Command::Quit { .. }) | None => break 'engine Disconnect::Quit,
                 },
                 () = events.closed() => break 'engine Disconnect::Quit,
             }
         }
-        let _ = events.send(EngineEvent::Reconnecting);
+        let _ = events.send(EngineEvent::Reconnecting).await;
     };
-    let _ = events.send(EngineEvent::Disconnected(last));
+    let _ = events.send(EngineEvent::Disconnected(last)).await;
 }
 
 /// What a connection starts with.
@@ -455,7 +471,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let _ = events.send(EngineEvent::Connected);
+    let _ = events.send(EngineEvent::Connected).await;
     let Start {
         keep_alive,
         rejoin: mut pending,
@@ -499,7 +515,7 @@ where
                     match received {
                         Ok(Some(Received::Message(message))) => {
                             let actions = session.handle(&message);
-                            let _ = events.send(EngineEvent::Received(message));
+                            let _ = events.send(EngineEvent::Received(message)).await;
                             let mut replies = actions.send;
                             for event in actions.events {
                                 match &event {
@@ -514,7 +530,7 @@ where
                                     }
                                     _ => {}
                                 }
-                                let _ = events.send(EngineEvent::Session(event));
+                                let _ = events.send(EngineEvent::Session(event)).await;
                             }
                             for reply in replies {
                                 if let Err(disconnect) = link.send(reply).await {
@@ -523,7 +539,7 @@ where
                             }
                         }
                         Ok(Some(Received::Rejected(rejected))) => {
-                            let _ = events.send(EngineEvent::Rejected(rejected));
+                            let _ = events.send(EngineEvent::Rejected(rejected)).await;
                         }
                         Ok(None) if link.quit_deadline.is_some() => break 'session Disconnect::Quit,
                         Ok(None) => break 'session Disconnect::ClosedByServer,
@@ -683,7 +699,8 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
         };
         let _ = self
             .events
-            .send(EngineEvent::SendFailed { message, failure });
+            .send(EngineEvent::SendFailed { message, failure })
+            .await;
         Ok(())
     }
 }
@@ -763,7 +780,9 @@ mod tests {
                 Start::default(),
             )
             .await;
-            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+            let _ = events_tx
+                .send(EngineEvent::Disconnected(ended.disconnect))
+                .await;
         });
 
         let server = FakeServer {
@@ -845,7 +864,9 @@ mod tests {
                 Start::default(),
             )
             .await;
-            let _ = events_tx.send(EngineEvent::Disconnected(ended.disconnect));
+            let _ = events_tx
+                .send(EngineEvent::Disconnected(ended.disconnect))
+                .await;
         });
 
         let server = FakeServer {
@@ -1561,5 +1582,48 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stops_reading_while_nobody_takes_the_events() {
+        let (_handle, mut events, mut server) = start();
+        server.register().await;
+        registered(&mut events).await;
+
+        // Far more than the queue of events and the connection hold.
+        const LINES: usize = EVENTS_QUEUED * 20;
+        let FakeServer { reader, mut writer } = server;
+        let written = Arc::new(AtomicUsize::new(0));
+        let talking = {
+            let written = Arc::clone(&written);
+            tokio::spawn(async move {
+                for number in 0..LINES {
+                    let line = format!(":bob!b@host PRIVMSG #rust :line {number}\r\n");
+                    writer.write_all(line.as_bytes()).await.unwrap();
+                    written.fetch_add(1, Ordering::SeqCst);
+                }
+                writer
+            })
+        };
+
+        // Nobody takes events: the engine fills its queue and then leaves
+        // the rest with the server, which has to wait.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(written.load(Ordering::SeqCst) < LINES);
+        assert!(!talking.is_finished());
+        assert!(events.len() <= EVENTS_QUEUED);
+
+        // Once they are taken, every line arrives, in order.
+        let mut number = 0;
+        while number < LINES {
+            if let EngineEvent::Received(message) = next(&mut events).await
+                && message.command == "PRIVMSG"
+            {
+                assert_eq!(message.params[1], format!("line {number}"));
+                number += 1;
+            }
+        }
+        let _writer = talking.await.unwrap();
+        drop(reader);
     }
 }

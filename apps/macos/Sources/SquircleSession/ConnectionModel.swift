@@ -52,6 +52,7 @@ public final class ConnectionModel: IrcConnectionListener {
     @ObservationIgnored private var connection: (any ConnectionHandle)?
     @ObservationIgnored private var pump: Task<Void, Never>?
     @ObservationIgnored private nonisolated let events: AsyncStream<ConnectionEvent>.Continuation
+    @ObservationIgnored private nonisolated let backlog: Backlog
     /// Our nickname: the one asked for, then the one the server gave us.
     @ObservationIgnored private var nick = ""
     /// The channels to join once the server welcomes us. The first one is
@@ -79,6 +80,11 @@ public final class ConnectionModel: IrcConnectionListener {
     ///     on the server's page instead, so that messages under endless
     ///     new names do not make pages without end. The user can still
     ///     open more.
+    ///   - eventsWaiting: How many events from the core may wait to be
+    ///     shown. While that many wait, the core's thread is held, and the
+    ///     core in turn stops reading from the server, so that a server
+    ///     that talks faster than the screen keeps up cannot fill the
+    ///     memory.
     ///   - now: The time. Tests pass a clock of their own.
     public init(
         open: @escaping ConnectionOpener = { settings, listener in
@@ -86,6 +92,7 @@ public final class ConnectionModel: IrcConnectionListener {
         },
         linesKeptPerBuffer: Int = 5000,
         pagesKept: Int = 500,
+        eventsWaiting: Int = 256,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.open = open
@@ -94,9 +101,12 @@ public final class ConnectionModel: IrcConnectionListener {
         self.pagesKept = max(1, pagesKept)
         let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEvent.self)
         events = continuation
+        let backlog = Backlog(limit: max(1, eventsWaiting))
+        self.backlog = backlog
         pump = Task { [weak self] in
             for await event in stream {
                 self?.apply(event)
+                backlog.taken()
             }
         }
     }
@@ -346,7 +356,9 @@ public final class ConnectionModel: IrcConnectionListener {
     }
 
     // IrcConnectionListener. Called from a thread of the core.
+    // While too many events wait to be shown, this holds that thread.
     public nonisolated func onEvent(event: ConnectionEvent) {
+        backlog.waitForRoom()
         events.yield(event)
     }
 
@@ -623,5 +635,38 @@ public final class ConnectionModel: IrcConnectionListener {
         if excess > 0 {
             buffers[slot].lines.removeFirst(excess)
         }
+    }
+}
+
+/// Counts the events that wait to be shown, and holds the thread that
+/// brings more while there are too many.
+private final class Backlog: @unchecked Sendable {
+    private let condition = NSCondition()
+    private let limit: Int
+    private var waiting = 0
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    /// Counts one more event, after waiting until there is room for it.
+    /// The main thread is never held: it is the one that makes room.
+    func waitForRoom() {
+        condition.lock()
+        if !Thread.isMainThread {
+            while waiting >= limit {
+                condition.wait()
+            }
+        }
+        waiting += 1
+        condition.unlock()
+    }
+
+    /// Says that an event has been shown.
+    func taken() {
+        condition.lock()
+        waiting -= 1
+        condition.signal()
+        condition.unlock()
     }
 }

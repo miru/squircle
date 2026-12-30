@@ -6,6 +6,15 @@ use squircle_proto::{CaseMapping, Message};
 
 use crate::isupport::Isupport;
 
+/// The most channels we are taken to be in. A server decides when we join
+/// a channel, and could otherwise make this state grow without end. Joins
+/// beyond it are not recorded.
+pub(crate) const MAX_CHANNELS: usize = 1_000;
+
+/// The most members recorded for one channel, for the same reason. Those
+/// who come after are not recorded.
+pub(crate) const MAX_MEMBERS: usize = 25_000;
+
 /// Someone in a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -114,12 +123,13 @@ impl Channel {
         std::iter::once(&mut self.members).chain(self.incoming.as_mut())
     }
 
-    /// Adds someone without a rank. Returns whether the members changed.
+    /// Adds someone without a rank, while there is room. Returns whether
+    /// the members changed.
     fn add(&mut self, nick: &str) -> bool {
         let key = self.mapping.fold(nick);
         let mut changed = false;
         for (index, list) in self.lists().enumerate() {
-            if !list.contains_key(&key) {
+            if !list.contains_key(&key) && list.len() < MAX_MEMBERS {
                 let member = Member {
                     nick: nick.to_owned(),
                     prefixes: String::new(),
@@ -195,7 +205,10 @@ impl Channel {
                 nick: nick.to_owned(),
                 prefixes: in_rank_order(prefixes, rank_symbols),
             };
-            incoming.insert(mapping.fold(nick), member);
+            let key = mapping.fold(nick);
+            if incoming.len() < MAX_MEMBERS || incoming.contains_key(&key) {
+                incoming.insert(key, member);
+            }
         }
     }
 
@@ -333,7 +346,7 @@ impl Channels {
                 for name in names.split(',').filter(|name| !name.is_empty()) {
                     let key = self.mapping.fold(name);
                     if self.mapping.eq(nick, own_nick) {
-                        if !self.joined.contains_key(&key) {
+                        if !self.joined.contains_key(&key) && self.joined.len() < MAX_CHANNELS {
                             let mut channel = Channel::new(name, self.mapping);
                             channel.add(nick);
                             self.joined.insert(key, channel);
@@ -871,5 +884,58 @@ mod tests {
             assert_eq!(fixture.feed(line), [], "{line}");
         }
         assert_eq!(fixture.members("#rust"), ["alice", "@bob", "+carol"]);
+    }
+
+    #[test]
+    fn a_server_cannot_put_us_into_channels_without_end() {
+        let mut fixture = Fixture::new();
+        for number in 0..MAX_CHANNELS {
+            let changes = fixture.feed(&format!(":alice!a@host JOIN #c{number}"));
+            assert_eq!(changes, [joined(&format!("#c{number}"))]);
+        }
+        assert_eq!(fixture.feed(":alice!a@host JOIN #one-more"), []);
+        assert_eq!(fixture.channels.len(), MAX_CHANNELS);
+        assert!(fixture.channels.get("#one-more").is_none());
+
+        // Leaving one makes room again.
+        fixture.feed(":alice!a@host PART #c0");
+        assert_eq!(
+            fixture.feed(":alice!a@host JOIN #one-more"),
+            [joined("#one-more")]
+        );
+    }
+
+    #[test]
+    fn a_channel_does_not_take_members_without_end() {
+        let mut fixture = Fixture::in_rust();
+        let known = fixture.channels.get("#rust").unwrap().member_count();
+        for number in known..MAX_MEMBERS {
+            let changes = fixture.feed(&format!(":n{number}!u@host JOIN #rust"));
+            assert_eq!(changes, [members("#rust")]);
+        }
+        assert_eq!(fixture.feed(":late!u@host JOIN #rust"), []);
+        let channel = fixture.channels.get("#rust").unwrap();
+        assert_eq!(channel.member_count(), MAX_MEMBERS);
+        assert!(channel.member("late").is_none());
+
+        // Those who are known can still leave, and that makes room.
+        assert_eq!(fixture.feed(":bob!u@host PART #rust"), [members("#rust")]);
+        assert_eq!(fixture.feed(":late!u@host JOIN #rust"), [members("#rust")]);
+    }
+
+    #[test]
+    fn a_list_of_names_is_not_taken_without_end() {
+        let mut fixture = Fixture::new();
+        fixture.feed(":alice!a@host JOIN #rust");
+        let mut number = 0;
+        while number < MAX_MEMBERS + 100 {
+            let names: Vec<String> = (number..number + 50).map(|n| format!("n{n}")).collect();
+            fixture.feed(&format!(":srv 353 alice = #rust :{}", names.join(" ")));
+            number += 50;
+        }
+        fixture.feed(":srv 366 alice #rust :End of /NAMES list.");
+        let channel = fixture.channels.get("#rust").unwrap();
+        assert_eq!(channel.member_count(), MAX_MEMBERS);
+        assert!(channel.member("n0").is_some());
     }
 }

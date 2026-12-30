@@ -14,6 +14,14 @@ not signed with a Developer ID and not notarised.
 
 Changes after 0.1.0, not released yet.
 
+- The core now also limits what a server can make it keep: at most 1,000 channels, and at
+  most 25,000 members of one channel. What comes after is not recorded.
+- The queues of events between the core and the screen are limited: 256 events in the
+  core and 256 in the app. Beyond that the core stops reading from the server, which is
+  made to wait until the screen has caught up. There was no limit before, so a server
+  that kept sending faster than the screen could show made the memory grow without end.
+  Nothing that arrives is dropped, and the order stays the same.
+
 - The input field understands `/me`, `/msg` and `/query`. `/me waves` is sent as an action
   on the page being read. `/msg name text` sends the text to a person or a channel without
   showing it on any page and without making a page, because this is how passwords are

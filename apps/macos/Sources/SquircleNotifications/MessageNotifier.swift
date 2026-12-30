@@ -25,6 +25,13 @@ public struct MessageNotification: Equatable, Sendable {
         self.server = server
         self.page = page
     }
+
+    /// The same notification without its sound.
+    var silent: MessageNotification {
+        MessageNotification(
+            id: id, title: title, body: body, playsSound: false, server: server, page: page
+        )
+    }
 }
 
 /// Turns what is said into notifications: for the messages the user
@@ -35,6 +42,11 @@ public struct MessageNotification: Equatable, Sendable {
 public final class MessageNotifier {
     /// The most characters of a message that a notification carries.
     public static let longestBody = 240
+    /// The shortest time between two notification sounds. A notification
+    /// that would play one sooner is shown without it, so that a burst of
+    /// messages, from one sender or from many, cannot keep the sound
+    /// playing.
+    public static let shortestGapBetweenSounds: TimeInterval = 3
 
     private let scope: () -> NotificationScope
     private let keywords: () -> [String]
@@ -42,6 +54,8 @@ public final class MessageNotifier {
     private let now: () -> Date
     private let serverName: (UUID) -> String?
     private let post: (MessageNotification) -> Void
+    /// When a notification last played its sound.
+    private var lastSound: Date?
 
     /// - Parameters:
     ///   - scope: What the user has chosen to be notified about.
@@ -76,9 +90,20 @@ public final class MessageNotifier {
             appIsActive: appIsActive(),
             now: now()
         ) else { return }
-        post(Self.notification(
+        var notification = Self.notification(
             for: message, on: server, serverName: serverName(server), hasKeyword: hasKeyword
-        ))
+        )
+        if notification.playsSound {
+            let time = now()
+            // A clock that was set back does not silence anything.
+            if let lastSound, time >= lastSound,
+               time.timeIntervalSince(lastSound) < Self.shortestGapBetweenSounds {
+                notification = notification.silent
+            } else {
+                lastSound = time
+            }
+        }
+        post(notification)
     }
 
     static func notification(

@@ -5,6 +5,9 @@
 
 ## できていること
 
+- ビルド済みのアプリを人に渡すための準備がある（D53）。バンドルにライセンス文を含め、ビルドした
+  Mac のパスを残さない。`scripts/package-macos-app.sh` が zip にまとめる。Swift の側と梱包は
+  Mac で未確認。リリースに添付するかどうかはユーザーが未決定
 - Rust のコア 5 クレート（`squircle-proto`、`squircle-net`、`squircle-client`、
   `squircle-engine`、`squircle-ffi`）がある
 - テストは 208 件（単体 206、文書内 2）。Linux と macOS（arm64）で全件合格

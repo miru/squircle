@@ -21,7 +21,11 @@ struct SquircleApp: App {
         Window("Squircle", id: "main") {
             RootView(workspace: workspace)
                 .squircleSettings(settings)
-                .task { AppNotifications.shared.start(workspace: workspace, settings: settings) }
+                .task {
+                    let workspace = workspace
+                    AppDelegate.leaveServers = { [weak workspace] in workspace?.disconnectAll() ?? 0 }
+                    AppNotifications.shared.start(workspace: workspace, settings: settings)
+                }
         }
         // Opened from the app menu, or with Command-comma.
         Settings {
@@ -42,5 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    /// Leaves every server, and says how many connections were asked to
+    /// end. Set once the window is there.
+    @MainActor static var leaveServers: (@MainActor () -> Int)?
+    /// How long the app stays, when it ends, to let the goodbyes go out.
+    private static let timeToLeave: TimeInterval = 0.4
+
+    /// Says goodbye to the servers, so that the others see us leave
+    /// rather than a connection that broke. The core sends on a thread of
+    /// its own; this one only has to stay out of its way for a moment.
+    func applicationWillTerminate(_ notification: Notification) {
+        if let leave = Self.leaveServers, leave() > 0 {
+            Thread.sleep(forTimeInterval: Self.timeToLeave)
+        }
     }
 }

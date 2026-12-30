@@ -121,6 +121,13 @@ public final class Workspace {
         sessions[id]?.disconnect()
     }
 
+    /// Leaves every server, as when the app is about to end. Returns how
+    /// many connections were asked to end.
+    @discardableResult
+    public func disconnectAll() -> Int {
+        sessions.values.reduce(0) { $0 + ($1.disconnect() ? 1 : 0) }
+    }
+
     /// Adds a channel to a server: joins it now when connected, shows its
     /// page, and saves it with the server so that it is joined on every
     /// later connection. Returns `false`, and does nothing, when the name

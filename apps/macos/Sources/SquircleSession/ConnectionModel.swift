@@ -355,9 +355,13 @@ public final class ConnectionModel: IrcConnectionListener {
     }
 
     /// Leaves the server, or stops trying to get back to it. The connection
-    /// ends when the core reports it.
-    public func disconnect() {
-        connection?.quit(reason: nil)
+    /// ends when the core reports it. Returns whether there was a
+    /// connection to end.
+    @discardableResult
+    public func disconnect() -> Bool {
+        guard let connection else { return false }
+        connection.quit(reason: nil)
+        return true
     }
 
     // IrcConnectionListener. Called from a thread of the core.
@@ -576,7 +580,33 @@ public final class ConnectionModel: IrcConnectionListener {
                 add(.event, line, to: page.id, sentAt: sentAt)
             }
         }
+        if command == "NICK", let new = message.params.first {
+            renameConversation(from: who, to: new)
+        }
         return true
+    }
+
+    /// Gives the page of the conversation with a person their new name,
+    /// so that what they say from now on is shown on the same page. When
+    /// the new name has a page of its own already, both pages stay.
+    private func renameConversation(from old: String, to new: String) {
+        let oldID = BufferID(name: old)
+        let newID = BufferID(name: new)
+        guard let slot = position(of: oldID), buffers[slot].kind == .query,
+              !MessageRouter.isChannel(new)
+        else { return }
+        if oldID == newID {
+            buffers[slot].name = new
+            return
+        }
+        guard position(of: newID) == nil else { return }
+        var renamed = Buffer(id: newID, kind: .query, name: new)
+        renamed.lines = buffers[slot].lines
+        renamed.unread = buffers[slot].unread
+        buffers[slot] = renamed
+        if selectedID == oldID {
+            selectedID = newID
+        }
     }
 
     private func joinChannelsAskedFor() {

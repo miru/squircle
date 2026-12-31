@@ -11,8 +11,8 @@ A record of development. Newest entries first.
   nothing else of the user's files. On its first run in the sandbox the app copies the
   saved servers and the settings from where earlier versions kept them; the old files
   stay where they are, so an older version still works. The passwords stay in the same
-  keychain; macOS may ask once more for permission to read them. Not yet tried on a
-  Mac by the user (D56).
+  keychain; macOS may ask once more for permission to read them. The user built it on
+  a Mac, tried it, and found no problem (D56).
 - `scripts/build-macos-app.sh` signs the app with the Hardened Runtime. macOS then keeps
   other code from being loaded into the app and other programs from reading its memory
   (which holds the server passwords while it runs). The signature is still ad hoc. The

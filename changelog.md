@@ -6,6 +6,11 @@ A record of development. Newest entries first.
 
 ## After 0.2.0
 
+- A channel's name is refused only for the characters the protocol keeps out of one
+  (RFC 2812: NUL, BELL, CR, LF, space and comma). The check added with D57 also turned
+  away names with a wide space or another unusual character, so that such a channel did
+  not appear after joining it, and its members could not be given a rank from the app
+  (D58).
 - Hardened security across the Rust core and macOS app following a full code and license
   audit (D57):
   - Reject channel names containing whitespace or control characters on `JOIN` and validate

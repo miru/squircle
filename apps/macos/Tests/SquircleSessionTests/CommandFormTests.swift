@@ -101,6 +101,13 @@ import Testing
         }
     }
 
+    /// Only what the protocol keeps out of a channel's name is refused.
+    @Test func aChannelWithAnUnusualNameStillTakesRanks() {
+        for channel in ["#日本語:*.jp", "#a\u{3000}b", "#a\u{A0}b", "#a\u{1B}$B$3(B"] {
+            #expect(RankChange.giveOperator.outgoing(channel: channel, nick: "bob") != nil, "\(channel)")
+        }
+    }
+
     @Test func ranksAreGivenAndTaken() {
         #expect(RankChange.giveOperator.outgoing(channel: "#rust", nick: "bob") == .raw("MODE #rust +o bob"))
         #expect(RankChange.takeOperator.outgoing(channel: "#rust", nick: "bob") == .raw("MODE #rust -o bob"))

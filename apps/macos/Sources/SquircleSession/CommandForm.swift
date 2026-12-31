@@ -196,15 +196,27 @@ func singleWord(_ value: String) -> String? {
     return value.isEmpty || value.hasPrefix(":") || refused ? nil : value
 }
 
+/// A channel's name as one word of a command, or `nil` when it has a
+/// character that RFC 2812 (section 2.3.1) keeps out of a channel name:
+/// NUL, BELL, CR, LF, space or comma. Anything else, such as a wide space,
+/// belongs to the name; the names come from the server.
+func channelWord(_ value: String) -> String? {
+    let refused = value.unicodeScalars.contains { scalar in
+        switch scalar.value {
+        case 0x00, 0x07, 0x0A, 0x0D, 0x20, 0x2C: true
+        default: false
+        }
+    }
+    return value.isEmpty || refused || !MessageRouter.isChannel(value) ? nil : value
+}
+
 /// Giving somebody a rank in a channel, or taking it away.
 public enum RankChange: CaseIterable, Sendable {
     case giveOperator, takeOperator, giveVoice, takeVoice
 
     /// The command, or `nil` for a name that cannot be anybody's.
     public func outgoing(channel: String, nick: String) -> Outgoing? {
-        guard let channel = singleWord(channel), MessageRouter.isChannel(channel),
-              let nick = singleWord(nick)
-        else { return nil }
+        guard let channel = channelWord(channel), let nick = singleWord(nick) else { return nil }
         let mode = switch self {
         case .giveOperator: "+o"
         case .takeOperator: "-o"

@@ -351,10 +351,12 @@ fn rank_of(prefixes: &str, ranks: &[char]) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// Whether `name` can safely name a channel on the wire: non-empty and
-/// holding no whitespace or control characters.
+/// Whether `name` can name a channel on the wire: not empty, and without
+/// the characters RFC 2812 (section 2.3.1, `chanstring`) keeps out of a
+/// channel name: NUL, BELL, CR, LF, space and comma. Anything else, such
+/// as a wide space, belongs to the name.
 fn is_usable_channel_name(name: &str) -> bool {
-    !name.is_empty() && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+    !name.is_empty() && !name.contains(['\0', '\u{7}', '\r', '\n', ' ', ','])
 }
 
 /// Sorts rank symbols highest first, following `order`, and drops repeats.
@@ -1241,10 +1243,25 @@ mod tests {
     }
 
     #[test]
-    fn channel_names_with_spaces_or_control_characters_are_ignored() {
+    fn channel_names_the_protocol_forbids_are_ignored() {
         let mut fixture = Fixture::new();
         assert_eq!(fixture.feed(":alice!a@host JOIN :#rust +o attacker"), []);
         assert_eq!(fixture.feed(":alice!a@host JOIN :#rust\u{7}"), []);
         assert!(fixture.channels.is_empty());
+    }
+
+    /// RFC 2812 forbids only NUL, BELL, CR, LF, space and comma. A wide
+    /// space, or the escape character of a name read in the wrong
+    /// encoding, is part of the name.
+    #[test]
+    fn channel_names_with_other_unusual_characters_are_kept() {
+        for name in ["#日本語:*.jp", "#a\u{3000}b", "#a\u{a0}b", "#a\u{1b}$B$3(B"] {
+            let mut fixture = Fixture::new();
+            assert_eq!(
+                fixture.feed(&format!(":alice!a@host JOIN {name}")),
+                [joined(name)],
+                "{name:?}"
+            );
+        }
     }
 }

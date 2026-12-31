@@ -13,7 +13,7 @@
 # `actool` compiles the Icon Composer file apps/macos/Icon/AppIcon.icon, and
 # older versions cannot read it.
 #
-# The bundle is signed ad hoc and is not notarised. On another Mac, macOS
+# The bundle is signed ad hoc, with the Hardened Runtime, and is not notarised. On another Mac, macOS
 # refuses to open it until its owner allows it in System Settings. To make
 # the file that is attached to a release, use scripts/package-macos-app.sh.
 #
@@ -66,8 +66,17 @@ done
 cp "$root/LICENSE" "$bundle/Contents/Resources/LICENSE"
 "$root/scripts/third-party-notices.sh" "$bundle/Contents/Resources"
 
-codesign --force --sign - "$bundle"
+# Hardened Runtime: macOS then refuses to load code into the app that was
+# not signed with it, and to let another program read or change its memory.
+# The app is one program with nothing loaded at run time, so it needs no
+# exception (no entitlements file).
+codesign --force --sign - --options runtime "$bundle"
 codesign --verify --strict "$bundle"
+# An older codesign could leave the option out without saying so.
+if ! codesign --display --verbose=2 "$bundle" 2>&1 | grep -q 'flags=.*runtime'; then
+    echo "The bundle was signed without the Hardened Runtime." >&2
+    exit 1
+fi
 
 # Say so when a path of this Mac is still in the bundle. The app works all
 # the same, so this does not stop the build; packaging for a release does.

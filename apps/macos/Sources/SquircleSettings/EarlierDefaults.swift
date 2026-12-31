@@ -7,6 +7,14 @@ public enum EarlierDefaults {
     /// Set once the earlier choices were looked at, so that it happens
     /// only on the first run.
     public static let adoptedKey = "earlierDefaultsAdopted"
+    /// The only defaults keys that belong to Squircle.
+    public static let knownKeys: Set<String> = [
+        SettingsStore.defaultsKey,
+        "memberPaneShown",
+        "memberPaneWidth",
+        "otherChannelsPaneShown",
+        "otherChannelsPaneHeight",
+    ]
     /// A file of defaults is small; anything larger is not ours.
     static let largestFile = 1_048_576
 
@@ -27,7 +35,7 @@ public enum EarlierDefaults {
         defer { defaults.set(true, forKey: adoptedKey) }
         guard let values = read(file) else { return 0 }
         var copied = 0
-        for (key, value) in values where key != adoptedKey && defaults.object(forKey: key) == nil {
+        for (key, value) in values where knownKeys.contains(key) && defaults.object(forKey: key) == nil {
             defaults.set(value, forKey: key)
             copied += 1
         }

@@ -1,23 +1,34 @@
 //! Building the SASL PLAIN response.
 
+use zeroize::Zeroize;
+
 use crate::config::SaslPlain;
 
 /// Longest `AUTHENTICATE` parameter the protocol allows.
 const CHUNK_BYTES: usize = 400;
 
 /// Returns the parameters of the `AUTHENTICATE` lines that carry the PLAIN
-/// response for these credentials.
+/// response for these credentials, or `None` when the account or password
+/// contains a NUL byte (forbidden by RFC 4616, section 2).
 ///
 /// The response is base64 text cut into 400-byte pieces. A final `+` marks
 /// the end when the last piece is exactly 400 bytes long.
-pub(crate) fn plain_response(credentials: &SaslPlain) -> Vec<String> {
+pub(crate) fn plain_response(credentials: &SaslPlain) -> Option<Vec<String>> {
+    if credentials.account.contains('\0') || credentials.password.contains('\0') {
+        return None;
+    }
     // RFC 4616: authorization id (left empty), NUL, account, NUL, password.
-    let mut payload = Vec::new();
+    let mut payload =
+        Vec::with_capacity(2 + credentials.account.len() + credentials.password.len());
     payload.push(0);
     payload.extend_from_slice(credentials.account.as_bytes());
     payload.push(0);
     payload.extend_from_slice(credentials.password.as_bytes());
-    chunk(&base64(&payload))
+    let mut encoded = base64(&payload);
+    payload.zeroize();
+    let pieces = chunk(&encoded);
+    encoded.zeroize();
+    Some(pieces)
 }
 
 fn chunk(encoded: &str) -> Vec<String> {
@@ -78,7 +89,28 @@ mod tests {
             password: "sesame".into(),
         };
         // "\0jilles\0sesame"
-        assert_eq!(plain_response(&credentials), ["AGppbGxlcwBzZXNhbWU="]);
+        assert_eq!(
+            plain_response(&credentials).unwrap(),
+            ["AGppbGxlcwBzZXNhbWU="]
+        );
+    }
+
+    #[test]
+    fn plain_response_rejects_nul_bytes() {
+        assert_eq!(
+            plain_response(&SaslPlain {
+                account: "a\0b".into(),
+                password: "c".into(),
+            }),
+            None
+        );
+        assert_eq!(
+            plain_response(&SaslPlain {
+                account: "a".into(),
+                password: "b\0c".into(),
+            }),
+            None
+        );
     }
 
     #[test]

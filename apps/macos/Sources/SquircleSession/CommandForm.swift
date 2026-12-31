@@ -202,7 +202,9 @@ public enum RankChange: CaseIterable, Sendable {
 
     /// The command, or `nil` for a name that cannot be anybody's.
     public func outgoing(channel: String, nick: String) -> Outgoing? {
-        guard let nick = singleWord(nick) else { return nil }
+        guard let channel = singleWord(channel), MessageRouter.isChannel(channel),
+              let nick = singleWord(nick)
+        else { return nil }
         let mode = switch self {
         case .giveOperator: "+o"
         case .takeOperator: "-o"

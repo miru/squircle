@@ -88,4 +88,18 @@ import Testing
         #expect(EarlierDefaults.adopt(from: broken, into: other) == 0)
         #expect(other.object(forKey: "appSettings") == nil)
     }
+
+    @Test func unknownKeysAreNotCopied() throws {
+        let (defaults, suite, folder) = try scene()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let file = folder.appendingPathComponent("earlier.plist")
+        try write(["memberPaneShown": false, "unrelatedKey": "surprise"], to: file)
+
+        #expect(EarlierDefaults.adopt(from: file, into: defaults) == 1)
+        #expect(defaults.object(forKey: "memberPaneShown") as? Bool == false)
+        #expect(defaults.object(forKey: "unrelatedKey") == nil)
+    }
 }

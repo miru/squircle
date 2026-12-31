@@ -5,6 +5,14 @@
 /// services and to the server itself. Words to anybody else are never
 /// taken for one.
 public enum TypedPassword {
+    /// Whether `input` typed on `target` may carry a password and should be
+    /// kept out of the in-memory input history.
+    public static func shouldExcludeFromHistory(_ input: String, target: String) -> Bool {
+        guard let outgoing = InputParser.parse(input, target: target) else { return false }
+        if case .quietMessage = outgoing { return true }
+        return isIn(outgoing)
+    }
+
     public static func isIn(_ outgoing: Outgoing) -> Bool {
         switch outgoing {
         case .message(let target, let text), .quietMessage(let target, let text):

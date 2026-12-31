@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use zeroize::Zeroize;
+
 /// Identity and credentials for one connection.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
@@ -72,6 +74,20 @@ impl fmt::Debug for SaslPlain {
             .field("account", &self.account)
             .field("password", &"<redacted>")
             .finish()
+    }
+}
+
+impl Drop for Config {
+    fn drop(&mut self) {
+        if let Some(password) = &mut self.server_password {
+            password.zeroize();
+        }
+    }
+}
+
+impl Drop for SaslPlain {
+    fn drop(&mut self) {
+        self.password.zeroize();
     }
 }
 

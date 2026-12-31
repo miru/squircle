@@ -61,6 +61,23 @@ import Testing
     func isNotSeenWhereThereIsNone(_ typed: String) {
         #expect(!holds(typed))
     }
+
+    @Test func passwordLinesAreExcludedFromInputHistory() {
+        for secret in [
+            "/msg NickServ identify hunter2",
+            "/msg bob private words",
+            "/PASS hunter2",
+            "/oper alice hunter2",
+            "/raw AUTHENTICATE YWxpY2U=",
+            "/ns identify hunter2",
+        ] {
+            #expect(TypedPassword.shouldExcludeFromHistory(secret, target: "#rust"), "\(secret)")
+        }
+        #expect(TypedPassword.shouldExcludeFromHistory("identify hunter2", target: "NickServ"))
+        for ordinary in ["hello", "/join #rust", "/topic #rust new topic", "/me waves"] {
+            #expect(!TypedPassword.shouldExcludeFromHistory(ordinary, target: "#rust"), "\(ordinary)")
+        }
+    }
 }
 
 @Suite @MainActor struct TypedPasswordQuestionTests {
@@ -135,5 +152,21 @@ import Testing
         #expect(form.outgoing.map { model.perform($0) } == true)
         #expect(model.asksAboutTypedPassword)
         #expect(fake.messages.isEmpty)
+    }
+
+    @Test func severalTypedPasswordsWaitInOrder() async {
+        let model = await model()
+        model.submit("/msg NickServ identify first")
+        model.submit("/raw PASS second")
+        #expect(model.asksAboutTypedPassword)
+        #expect(fake.messages.isEmpty && fake.lines.isEmpty)
+
+        model.answerTypedPassword(send: false)
+        #expect(model.asksAboutTypedPassword)
+        #expect(fake.messages.isEmpty && fake.lines.isEmpty)
+
+        model.answerTypedPassword(send: true)
+        #expect(!model.asksAboutTypedPassword)
+        #expect(fake.lines == ["PASS second"])
     }
 }

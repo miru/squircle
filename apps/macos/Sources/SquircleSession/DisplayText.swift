@@ -28,6 +28,18 @@ public enum DisplayText {
         return String(scalars)
     }
 
+    /// `text` as a name safe to show in lists, titles and notifications:
+    /// one line, without direction-forcing marks or control characters.
+    public static func safeName(_ text: String) -> String {
+        let oneLine = singleLine(text)
+        guard oneLine.unicodeScalars.contains(where: isControl) else { return oneLine }
+        var scalars = String.UnicodeScalarView()
+        for scalar in oneLine.unicodeScalars where !isControl(scalar) {
+            scalars.append(scalar)
+        }
+        return String(scalars)
+    }
+
     /// Line feed, vertical tab, form feed, carriage return, next line,
     /// line separator and paragraph separator.
     private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
@@ -37,12 +49,17 @@ public enum DisplayText {
         }
     }
 
-    /// The embeddings, overrides and isolates of the bidirectional
+    /// The marks, embeddings, overrides and isolates of the bidirectional
     /// algorithm, and the characters that end them.
     private static func forcesDirection(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
-        case 0x202A...0x202E, 0x2066...0x2069: true
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: true
         default: false
         }
+    }
+
+    /// C0 and C1 control characters, including DEL.
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value <= 0x1F || (0x7F...0x9F).contains(scalar.value)
     }
 }

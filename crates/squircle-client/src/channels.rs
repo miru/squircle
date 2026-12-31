@@ -1,6 +1,6 @@
 //! The channels we are in, and who is in them with us.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use squircle_proto::{CaseMapping, Message};
 
@@ -89,18 +89,61 @@ impl Channel {
     /// first, as [`Isupport::prefix`] gives them; a symbol that is not
     /// among them counts as no rank.
     pub fn members_by_rank(&self, rank_symbols: &str) -> Vec<&Member> {
-        let rank = |member: &Member| {
-            member
-                .prefixes
-                .chars()
-                .filter_map(|held| rank_symbols.chars().position(|known| known == held))
-                .min()
-                .unwrap_or(usize::MAX)
-        };
+        let ranks: Vec<char> = rank_symbols.chars().collect();
+        if ranks.len() <= 64 {
+            let unranked = ranks.len();
+            let mut buckets: Vec<Vec<&Member>> = vec![Vec::new(); unranked + 1];
+            for member in self.members.values() {
+                let bucket = rank_of(&member.prefixes, &ranks).min(unranked);
+                buckets[bucket].push(member);
+            }
+            let mut members = Vec::with_capacity(self.members.len());
+            for bucket in buckets {
+                members.extend(bucket);
+            }
+            return members;
+        }
         let mut members: Vec<&Member> = self.members.values().collect();
         // Stable: the alphabetical order is kept within a rank.
-        members.sort_by_key(|member| rank(member));
+        members.sort_by_key(|member| rank_of(&member.prefixes, &ranks));
         members
+    }
+
+    /// Computes the `(index, member)` pairs in rank-sorted order for `nicks`,
+    /// sorted by rising index.
+    pub(crate) fn placed_positions(
+        &self,
+        nicks: &[String],
+        rank_symbols: &str,
+    ) -> Vec<(usize, Member)> {
+        if nicks.is_empty() {
+            return Vec::new();
+        }
+        let ranks: Vec<char> = rank_symbols.chars().collect();
+        if nicks.len() == 1 {
+            let target_key = self.mapping.fold(&nicks[0]);
+            let Some(target) = self.members.get(&target_key) else {
+                return Vec::new();
+            };
+            let target_rank = rank_of(&target.prefixes, &ranks);
+            let mut index = 0usize;
+            for (key, member) in &self.members {
+                let m_rank = rank_of(&member.prefixes, &ranks);
+                if m_rank < target_rank
+                    || (m_rank == target_rank && key.as_str() < target_key.as_str())
+                {
+                    index += 1;
+                }
+            }
+            return vec![(index, target.clone())];
+        }
+        let moved: HashSet<&str> = nicks.iter().map(String::as_str).collect();
+        self.members_by_rank(rank_symbols)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, member)| moved.contains(member.nick()))
+            .map(|(index, member)| (index, member.clone()))
+            .collect()
     }
 
     /// How many people are in the channel.
@@ -262,6 +305,7 @@ impl Channel {
         let mut arguments = arguments.iter();
         let mut give = true;
         let mut changed: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for mode in modes.chars() {
             match mode {
                 '+' => give = true,
@@ -274,7 +318,7 @@ impl Channel {
                             break;
                         };
                         if let Some(nick) = self.set_rank(nick, symbol, give, rank_symbols)
-                            && !changed.contains(&nick)
+                            && seen.insert(nick.clone())
                         {
                             changed.push(nick);
                         }
@@ -292,6 +336,25 @@ impl Channel {
         }
         changed
     }
+}
+
+/// The highest rank `prefixes` holds in `ranks`, or `usize::MAX` when it
+/// holds none.
+fn rank_of(prefixes: &str, ranks: &[char]) -> usize {
+    if prefixes.is_empty() || ranks.is_empty() {
+        return usize::MAX;
+    }
+    prefixes
+        .chars()
+        .filter_map(|held| ranks.iter().position(|&known| known == held))
+        .min()
+        .unwrap_or(usize::MAX)
+}
+
+/// Whether `name` can safely name a channel on the wire: non-empty and
+/// holding no whitespace or control characters.
+fn is_usable_channel_name(name: &str) -> bool {
+    !name.is_empty() && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Sorts rank symbols highest first, following `order`, and drops repeats.
@@ -429,7 +492,7 @@ impl Channels {
                 let (Some(nick), Some(names)) = (source, params.first()) else {
                     return changes;
                 };
-                for name in names.split(',').filter(|name| !name.is_empty()) {
+                for name in names.split(',').filter(|name| is_usable_channel_name(name)) {
                     let key = self.mapping.fold(name);
                     let room = room(self);
                     if self.mapping.eq(nick, own_nick) {
@@ -1175,5 +1238,13 @@ mod tests {
             fixture.feed_in_full(":srv 366 alice #rust :End of /NAMES list."),
             [listed("#rust")]
         );
+    }
+
+    #[test]
+    fn channel_names_with_spaces_or_control_characters_are_ignored() {
+        let mut fixture = Fixture::new();
+        assert_eq!(fixture.feed(":alice!a@host JOIN :#rust +o attacker"), []);
+        assert_eq!(fixture.feed(":alice!a@host JOIN :#rust\u{7}"), []);
+        assert!(fixture.channels.is_empty());
     }
 }

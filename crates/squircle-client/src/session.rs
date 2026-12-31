@@ -1,7 +1,5 @@
 //! The session state machine.
 
-use std::collections::HashSet;
-
 use squircle_proto::{CaseMapping, Message};
 
 use crate::caps::{self, Capabilities};
@@ -378,7 +376,11 @@ impl Session {
         }
         if let Some(credentials) = &self.config.sasl {
             self.sasl_response_sent = true;
-            for piece in sasl::plain_response(credentials) {
+            let Some(pieces) = sasl::plain_response(credentials) else {
+                self.fail(AuthFailure::Rejected, actions);
+                return;
+            };
+            for piece in pieces {
                 actions.send.push(Message::new("AUTHENTICATE", [piece]));
             }
         }
@@ -467,23 +469,14 @@ impl Session {
                 }
                 Change::Members { channel, delta } => {
                     let rank_symbols = self.isupport.prefix().1;
-                    let ordered = self
+                    let placed = self
                         .channels
                         .get(&channel)
-                        .map(|known| known.members_by_rank(rank_symbols))
-                        .unwrap_or_default();
-                    // A line can name thousands of them.
-                    let moved: HashSet<&str> = delta.placed.iter().map(String::as_str).collect();
-                    let mut placed: Vec<Placed> = ordered
+                        .map(|known| known.placed_positions(&delta.placed, rank_symbols))
+                        .unwrap_or_default()
                         .into_iter()
-                        .enumerate()
-                        .filter(|(_, member)| moved.contains(member.nick()))
-                        .map(|(index, member)| Placed {
-                            index,
-                            member: member.clone(),
-                        })
+                        .map(|(index, member)| Placed { index, member })
                         .collect();
-                    placed.sort_by_key(|placed| placed.index);
                     Event::MembersUpdated {
                         channel,
                         removed: delta.removed,
@@ -1284,5 +1277,29 @@ mod tests {
                 mapping: CaseMapping::Rfc1459
             }]
         );
+    }
+
+    #[test]
+    fn refuses_sasl_credentials_containing_nul() {
+        for credentials in [
+            SaslPlain {
+                account: "alice\0bob".into(),
+                password: "secret".into(),
+            },
+            SaslPlain {
+                account: "alice".into(),
+                password: "sec\0ret".into(),
+            },
+        ] {
+            let mut config = Config::new("alice");
+            config.sasl = Some(credentials);
+            let mut session = Session::new(config);
+            session.start();
+            feed(&mut session, ":srv CAP * LS :sasl=PLAIN");
+            feed(&mut session, ":srv CAP * ACK :sasl");
+            let (sent, events) = feed(&mut session, "AUTHENTICATE +");
+            assert_eq!(sent, ["QUIT"]);
+            assert_eq!(events, [Event::AuthenticationFailed(AuthFailure::Rejected)]);
+        }
     }
 }

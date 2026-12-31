@@ -43,9 +43,9 @@ public final class ConnectionModel: IrcConnectionListener {
     /// Whether the user is to be asked about a password they typed: it
     /// would go out without encryption, and anybody on the way could read
     /// it. Answer with `answerTypedPassword`.
-    public var asksAboutTypedPassword: Bool { heldPassword != nil }
-    /// What waits for that answer, and the page it was given on.
-    private var heldPassword: (outgoing: Outgoing, page: BufferID)?
+    public var asksAboutTypedPassword: Bool { !heldPasswords.isEmpty }
+    /// What waits for that answer, and the page it was given on, in order.
+    private var heldPasswords: [(outgoing: Outgoing, page: BufferID)] = []
     /// Called with everything another person says, in a channel or to us.
     /// Notifications are made from it.
     @ObservationIgnored public var onIncomingMessage: ((IncomingMessage) -> Void)?
@@ -282,7 +282,7 @@ public final class ConnectionModel: IrcConnectionListener {
         phase = .connecting
         nick = settings.nick
         isEncrypted = settings.useTls
-        heldPassword = nil
+        heldPasswords.removeAll()
         channelsToJoin = channels
         channelToShow = nil
         showsFirstChannel = true
@@ -351,7 +351,7 @@ public final class ConnectionModel: IrcConnectionListener {
             return true
         }
         if !isEncrypted, TypedPassword.isIn(outgoing) {
-            heldPassword = (outgoing, page.id)
+            heldPasswords.append((outgoing, page.id))
             return true
         }
         return carryOut(outgoing, on: page, with: connection)
@@ -360,8 +360,8 @@ public final class ConnectionModel: IrcConnectionListener {
     /// Takes the user's answer on sending a typed password without
     /// encryption. The next one is asked about again.
     public func answerTypedPassword(send: Bool) {
-        guard let held = heldPassword else { return }
-        heldPassword = nil
+        guard !heldPasswords.isEmpty else { return }
+        let held = heldPasswords.removeFirst()
         let page = buffers.first { $0.id == held.page } ?? selected
         guard send, let connection else {
             add(.status, "Not sent: the password would have gone out without encryption.", to: page.id)
@@ -580,7 +580,7 @@ public final class ConnectionModel: IrcConnectionListener {
             // The connection object stays: the core opens the next
             // connection on it, and goes back into the channels by itself.
             phase = .waitingToReconnect(reason: description)
-            heldPassword = nil
+            heldPasswords.removeAll()
             welcomedAt = nil
             listed = []
             relisting = []
@@ -598,7 +598,7 @@ public final class ConnectionModel: IrcConnectionListener {
             add(.status, "Connecting again", to: .server)
         case .disconnected(_, let description):
             connection = nil
-            heldPassword = nil
+            heldPasswords.removeAll()
             welcomedAt = nil
             leaving = []
             listed = []

@@ -124,6 +124,14 @@ public struct IncomingMessage: Equatable, Sendable {
                 taken += 1
             }
         }
+        // Takes up to `limit` hex digits of an IRCv3 hex colour.
+        func dropHex(_ limit: Int) {
+            var taken = 0
+            while taken < limit, let next = rest.first, next.isASCII, next.isHexDigit {
+                rest = rest.dropFirst()
+                taken += 1
+            }
+        }
         while let character = rest.first {
             rest = rest.dropFirst()
             switch character {
@@ -136,15 +144,37 @@ public struct IncomingMessage: Equatable, Sendable {
                     rest = afterComma
                     dropDigits()
                 }
+            case "\u{4}":
+                // IRCv3 hex colour: up to 6 hex digits, optional comma and 6 more.
+                guard let next = rest.first, next.isASCII, next.isHexDigit else { continue }
+                dropHex(6)
+                let afterComma = rest.dropFirst()
+                if rest.first == ",", let hex = afterComma.first, hex.isASCII, hex.isHexDigit {
+                    rest = afterComma
+                    dropHex(6)
+                }
             case "\u{2}", "\u{F}", "\u{11}", "\u{16}", "\u{1D}", "\u{1E}", "\u{1F}":
                 // Bold, reset, monospace, reverse, italic, strike-through,
                 // underline.
                 continue
             default:
+                // Drop remaining C0/C1 control characters except tab and
+                // line-breakers (which DisplayText.singleLine turns into spaces).
+                if let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1,
+                   isNonPrintingControl(scalar) {
+                    continue
+                }
                 result.append(character)
             }
         }
         return DisplayText.singleLine(result)
+    }
+
+    private static func isNonPrintingControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00...0x08, 0x0E...0x1F, 0x7F...0x84, 0x86...0x9F: true
+        default: false
+        }
     }
 
     /// Reads a time as the `time` tag gives it: `2026-01-01T00:00:00.000Z`.

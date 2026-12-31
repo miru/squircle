@@ -6,6 +6,25 @@ A record of development. Newest entries first.
 
 ## After 0.2.0
 
+- Hardened security across the Rust core and macOS app following a full code and license
+  audit (D57):
+  - Reject channel names containing whitespace or control characters on `JOIN` and validate
+    the channel name in `RankChange.outgoing`, preventing `MODE` parameter injection from a
+    malicious server.
+  - Validate registration credentials and server password encoding/length before connecting,
+    abort registration if sending `PASS` or `AUTHENTICATE` fails, redact `PASS` /
+    `AUTHENTICATE` parameters from `SendFailed` events, reject NUL bytes in SASL PLAIN
+    credentials, and zeroize password buffers on drop with `zeroize`.
+  - Eliminated `O(N log N)` full-channel sorting on every member update (`O(1)` for
+    removals, linear bucket ordering / single-pass lookup for additions) and quadratic loops
+    in mode and tag parsing; bounded queued commands during connect (`held`) and pending
+    rejoin channels.
+  - Excluded `/msg` and password-like inputs (including rejected ones) from in-memory input
+    history, queued multiple unencrypted typed-password prompts instead of overwriting,
+    extended BiDi/control sanitization to channel/user names, notifications and IRCv3 hex
+    colour codes, created `servers.json` directly with mode `0600` before atomic rename, set
+    `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` on keychain items, and restricted
+    `EarlierDefaults` migration to known Squircle keys.
 - The app runs in the App Sandbox. macOS lets it reach its own folder
   (`~/Library/Containers/io.github.miru.Squircle`) and the network as a client, and
   nothing else of the user's files. On its first run in the sandbox the app copies the

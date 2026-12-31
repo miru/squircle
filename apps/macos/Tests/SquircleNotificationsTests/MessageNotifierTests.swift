@@ -223,4 +223,21 @@ private final class Setup {
         setup.notifier.received(said(), on: cafe)
         #expect(setup.posted.count == MessageNotifier.mostInAWhile + 1)
     }
+
+    @Test func namesWithDirectionOrControlCharactersAreCleanedInNotifications() {
+        let setup = Setup(serverName: "Cafe\u{202E}bad")
+        let tricky = IncomingMessage(
+            page: "#rust\u{202E}live\u{7}",
+            isChannel: true,
+            sender: "bob\u{202E}\u{2028}admin",
+            text: "hello",
+            isAction: false,
+            mentionsUs: false,
+            sentAt: nil,
+            secondsSinceWelcome: 3600
+        )
+        setup.notifier.received(tricky, on: cafe)
+        #expect(setup.posted.first?.title == "#rustlive — Cafebad")
+        #expect(setup.posted.first?.body == "bob admin: hello")
+    }
 }

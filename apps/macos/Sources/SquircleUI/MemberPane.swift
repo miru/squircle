@@ -196,9 +196,9 @@ private struct MemberRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
             RankBadge(
-                symbol: member.rank, filled: member.isOperator, size: fontSize, colors: colors
+                symbol: DisplayText.safeName(member.rank), filled: member.isOperator, size: fontSize, colors: colors
             )
-            Text(member.nick)
+            Text(DisplayText.safeName(member.nick))
                 .font(isOwn ? font.weight(.semibold) : font)
                 .foregroundStyle(colors.text)
                 .lineLimit(1)
@@ -213,7 +213,8 @@ private struct MemberRow: View {
     }
 
     private var explanation: String {
-        rankName.map { "\(member.nick): \($0)" } ?? member.prefixes + member.nick
+        let nick = DisplayText.safeName(member.nick)
+        return rankName.map { "\(nick): \($0)" } ?? DisplayText.safeName(member.prefixes) + nick
     }
 }
 

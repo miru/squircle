@@ -6,6 +6,10 @@ A record of development. Newest entries first.
 
 ## After 0.2.0
 
+- `scripts/build-macos-app.sh` signs the app with the Hardened Runtime. macOS then keeps
+  other code from being loaded into the app and other programs from reading its memory
+  (which holds the server passwords while it runs). The signature is still ad hoc. The
+  App Sandbox is still not used; that is the user's decision to make (D55).
 - The items left open by the security review before 0.1.0 were checked again against the
   code. Most had been dealt with since. Three were still there and are now fixed:
   - A received line is cut into its parts while it is still bytes, and each part is then

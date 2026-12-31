@@ -6,6 +6,17 @@ A record of development. Newest entries first.
 
 ## After 0.2.0
 
+- The items left open by the security review before 0.1.0 were checked again against the
+  code. Most had been dealt with since. Three were still there and are now fixed:
+  - A received line is cut into its parts while it is still bytes, and each part is then
+    read in its encoding by itself. Before, the whole line was turned into text first, so
+    a part that was badly formed in the connection's encoding (ISO-2022-JP above all)
+    could take the words after it with it. A line that mixes encodings, such as a UTF-8
+    channel name with Shift_JIS words, now reads right in both.
+  - The core remembers at most 512 capabilities and 512 server parameters. A server that
+    keeps naming new ones can no longer make these lists grow without end.
+  - The check on GitHub names the one outside action it uses by its commit, not by a tag
+    that could be moved to other code.
 - The app bundle now contains the license texts of the software it is built from, and the
   build keeps the paths of the source files (which contain the name of the home folder)
   out of the program. `scripts/package-macos-app.sh` packs the bundle into a zip file for

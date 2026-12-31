@@ -81,10 +81,16 @@ impl<R: AsyncRead + Unpin> Receiver<R> {
             Frame::Line(bytes) => bytes,
             Frame::TooLong => return Received::Rejected(Rejected::TooLong),
         };
-        let line = self.encoding.decode(&bytes);
-        match Message::parse(&line) {
+        // The line is cut into its parts while it is still bytes, and each
+        // part is decoded by itself. Decoding the whole line first would
+        // let a part that is badly formed in the connection's encoding
+        // take the spaces and words after it with it.
+        match Message::parse_bytes(&bytes, |part| self.encoding.decode(part)) {
             Ok(message) => Received::Message(message),
-            Err(error) => Received::Rejected(Rejected::Malformed { line, error }),
+            Err(error) => Received::Rejected(Rejected::Malformed {
+                line: self.encoding.decode(&bytes),
+                error,
+            }),
         }
     }
 }
@@ -322,5 +328,40 @@ mod tests {
 
         tagged.tags = vec![Tag::new("+k", "v".repeat(MAX_CLIENT_TAG_DATA_BYTES - 2))];
         assert!(matches!(to_wire(&tagged, utf8), Err(SendError::TooLong)));
+    }
+
+    #[tokio::test]
+    async fn a_part_left_in_another_character_set_does_not_swallow_the_next() {
+        let (mut server, client) = duplex(1024);
+        let jis = TextEncoding::legacy("iso-2022-jp").unwrap();
+        let mut receiver = Receiver::new(client, jis);
+
+        // The channel's name switches to Japanese characters and never
+        // switches back. The words after it are still their own.
+        server
+            .write_all(b":bob!b@host KICK #\x1b$B$3$s alice :\x1b$B$K$A$O\x1b(B\r\n")
+            .await
+            .unwrap();
+        let Some(Received::Message(message)) = receiver.recv().await.unwrap() else {
+            panic!("expected a message");
+        };
+        assert_eq!(message.command, "KICK");
+        assert_eq!(message.params, ["#こん", "alice", "にちは"]);
+    }
+
+    #[tokio::test]
+    async fn each_part_is_read_in_the_encoding_it_is_in() {
+        let (mut server, client) = duplex(1024);
+        let sjis = TextEncoding::legacy("shift_jis").unwrap();
+        let mut receiver = Receiver::new(client, sjis);
+
+        // A UTF-8 channel name, and words in Shift_JIS.
+        let mut line = ":bob!b@host PRIVMSG #日本語 :".as_bytes().to_vec();
+        line.extend_from_slice(b"\x82\xb1\x82\xf1\r\n");
+        server.write_all(&line).await.unwrap();
+        let Some(Received::Message(message)) = receiver.recv().await.unwrap() else {
+            panic!("expected a message");
+        };
+        assert_eq!(message.params, ["#日本語", "こん"]);
     }
 }

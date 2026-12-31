@@ -114,38 +114,68 @@ impl Message {
     /// of spaces between parts, leading spaces, and any number of
     /// parameters. It does not enforce length limits.
     pub fn parse(line: &str) -> Result<Self, ParseError> {
-        let line = line.trim_end_matches(['\r', '\n']);
-        if line.contains(['\0', '\r', '\n']) {
+        // Cutting UTF-8 at ASCII bytes leaves UTF-8, so nothing is lost.
+        Self::parse_bytes(line.as_bytes(), |part| {
+            String::from_utf8_lossy(part).into_owned()
+        })
+    }
+
+    /// Parses one line that is still bytes, as it came off the network.
+    ///
+    /// The line is cut into its parts first, at the ASCII bytes the
+    /// protocol cuts at, and only then is each part turned into text with
+    /// `decode`: the tag section as a whole, the source as a whole, and
+    /// every parameter by itself. A server cuts lines the same way, so a
+    /// part cannot change what the parts after it mean, whatever encoding
+    /// it is in and however badly it is formed. `decode` is not used for
+    /// the command, which must be ASCII.
+    ///
+    /// Otherwise this behaves like [`Message::parse`].
+    pub fn parse_bytes(line: &[u8], decode: impl Fn(&[u8]) -> String) -> Result<Self, ParseError> {
+        let mut line = line;
+        while let [rest @ .., b'\r' | b'\n'] = line {
+            line = rest;
+        }
+        if line.iter().any(|byte| matches!(byte, 0 | b'\r' | b'\n')) {
             return Err(ParseError::InvalidCharacter);
         }
+        // Text made by the decoder is held to the same rule.
+        let text = |part: &[u8]| {
+            let text = decode(part);
+            if text.contains(['\0', '\r', '\n']) {
+                Err(ParseError::InvalidCharacter)
+            } else {
+                Ok(text)
+            }
+        };
         let mut rest = skip_spaces(line);
 
         let mut tags = Vec::new();
-        if let Some(after_at) = rest.strip_prefix('@') {
-            let (section, after) = after_at.split_once(' ').ok_or(ParseError::MissingCommand)?;
-            tags = tag::parse_tags(section);
+        if let [b'@', after_at @ ..] = rest {
+            let (section, after) = split_at_space(after_at).ok_or(ParseError::MissingCommand)?;
+            tags = tag::parse_tags(&text(section)?);
             rest = skip_spaces(after);
         }
 
         let mut source = None;
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let (raw, after) = after_colon
-                .split_once(' ')
-                .ok_or(ParseError::MissingCommand)?;
+        if let [b':', after_colon @ ..] = rest {
+            let (raw, after) = split_at_space(after_colon).ok_or(ParseError::MissingCommand)?;
             if raw.is_empty() {
                 return Err(ParseError::EmptySource);
             }
-            source = Some(Source::parse(raw));
+            source = Some(Source::parse(&text(raw)?));
             rest = skip_spaces(after);
         }
 
-        let (command, mut rest) = rest.split_once(' ').unwrap_or((rest, ""));
+        let (command, mut rest) = split_at_space(rest).unwrap_or((rest, &[]));
         if command.is_empty() {
             return Err(ParseError::MissingCommand);
         }
-        if !is_valid_command(command) {
-            return Err(ParseError::InvalidCommand);
-        }
+        // A valid command is ASCII letters or digits, so it is text as it is.
+        let command = std::str::from_utf8(command)
+            .ok()
+            .filter(|command| is_valid_command(command))
+            .ok_or(ParseError::InvalidCommand)?;
 
         let mut params = Vec::new();
         loop {
@@ -153,12 +183,12 @@ impl Message {
             if rest.is_empty() {
                 break;
             }
-            if let Some(trailing) = rest.strip_prefix(':') {
-                params.push(trailing.to_owned());
+            if let [b':', trailing @ ..] = rest {
+                params.push(text(trailing)?);
                 break;
             }
-            let (param, after) = rest.split_once(' ').unwrap_or((rest, ""));
-            params.push(param.to_owned());
+            let (param, after) = split_at_space(rest).unwrap_or((rest, &[]));
+            params.push(text(param)?);
             rest = after;
         }
 
@@ -260,8 +290,18 @@ impl FromStr for Message {
     }
 }
 
-fn skip_spaces(text: &str) -> &str {
-    text.trim_start_matches(' ')
+fn skip_spaces(mut bytes: &[u8]) -> &[u8] {
+    while let [b' ', rest @ ..] = bytes {
+        bytes = rest;
+    }
+    bytes
+}
+
+/// The bytes before the first space and those after it, or `None` when
+/// there is no space.
+fn split_at_space(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let space = bytes.iter().position(|&byte| byte == b' ')?;
+    Some((&bytes[..space], &bytes[space + 1..]))
 }
 
 fn is_valid_command(command: &str) -> bool {
@@ -527,5 +567,73 @@ mod tests {
         // What a server sends is read as it is: the limit is for what we send.
         let line = format!(":srv 005 me{} :are supported", " A=1".repeat(20));
         assert_eq!(Message::parse(&line).unwrap().params.len(), 22);
+    }
+
+    /// Marks where each decoded part begins and ends.
+    fn bracketed(part: &[u8]) -> String {
+        format!("[{}]", String::from_utf8_lossy(part))
+    }
+
+    #[test]
+    fn bytes_are_cut_into_parts_before_they_are_made_text() {
+        let msg = Message::parse_bytes(
+            b"@time=1;k=a\\sb :alice!a@host  PRIVMSG #chan  x :hello  there :)\r\n",
+            bracketed,
+        )
+        .unwrap();
+        // Tags and the source are each read as a whole, then taken apart.
+        assert_eq!(msg.tag("[time"), Some("1"));
+        assert_eq!(msg.tag("k"), Some("a b]"));
+        assert_eq!(msg.source, Some(Source::parse("[alice!a@host]")));
+        assert_eq!(msg.command, "PRIVMSG");
+        assert_eq!(msg.params, ["[#chan]", "[x]", "[hello  there :)]"]);
+    }
+
+    #[test]
+    fn what_a_part_becomes_cannot_move_the_parts_around() {
+        // A decoder that turns every part into something with spaces and
+        // colons in it changes the words, not how many there are.
+        let msg = Message::parse_bytes(b":src KICK #a bob :bye", |_| ": x y".to_owned()).unwrap();
+        assert_eq!(msg.command, "KICK");
+        assert_eq!(msg.params, [": x y", ": x y", ": x y"]);
+    }
+
+    #[test]
+    fn parsing_bytes_agrees_with_parsing_text() {
+        let lines = [
+            "PING x",
+            "  :src   MODE   #chan  +o   alice  ",
+            ":太郎!t@host PRIVMSG #日本語 :こんにちは 世界",
+            r"@a=1;b :alice!a@host NOTICE bob :\o/ hi",
+            "TOPIC #chan :",
+            "",
+            ": PING",
+            "PR1V x",
+            "@a=b",
+        ];
+        for line in lines {
+            let from_bytes = Message::parse_bytes(line.as_bytes(), |part| {
+                String::from_utf8_lossy(part).into_owned()
+            });
+            assert_eq!(from_bytes, Message::parse(line), "for {line:?}");
+        }
+    }
+
+    #[test]
+    fn bytes_with_forbidden_characters_are_refused() {
+        let plain = |part: &[u8]| String::from_utf8_lossy(part).into_owned();
+        assert_eq!(
+            Message::parse_bytes(b"PING a\0b", plain),
+            Err(ParseError::InvalidCharacter)
+        );
+        assert_eq!(
+            Message::parse_bytes(b"PING a\rb", plain),
+            Err(ParseError::InvalidCharacter)
+        );
+        // Also when it is the decoder that brings one in.
+        assert_eq!(
+            Message::parse_bytes(b"PING a", |_| "a\nQUIT".to_owned()),
+            Err(ParseError::InvalidCharacter)
+        );
     }
 }

@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 
 use squircle_proto::CaseMapping;
 
+/// How many tokens are remembered. Servers send a few dozen; one that
+/// keeps sending new ones does not get to fill the memory.
+pub(crate) const MAX_TOKENS: usize = 512;
+
 /// What a server says about itself: limits, prefixes, its network name.
 ///
 /// Tokens are kept as text; the getters interpret the ones the client uses.
@@ -25,8 +29,10 @@ impl Isupport {
             if key.is_empty() {
                 continue;
             }
-            self.tokens
-                .insert(key.to_ascii_uppercase(), unescape(value));
+            let key = key.to_ascii_uppercase();
+            if self.tokens.len() < MAX_TOKENS || self.tokens.contains_key(&key) {
+                self.tokens.insert(key, unescape(value));
+            }
         }
     }
 
@@ -206,5 +212,21 @@ mod tests {
         assert_eq!(unescape("a\\x2"), "a\\x2");
         assert_eq!(unescape("日本\\x20語"), "日本 語");
         assert_eq!(unescape("a\\xFFb"), "a\\xFFb");
+    }
+
+    #[test]
+    fn a_server_cannot_make_the_tokens_grow_without_end() {
+        let mut isupport = Isupport::default();
+        isupport.apply(["CASEMAPPING=ascii"]);
+        for number in 0..MAX_TOKENS * 4 {
+            isupport.apply([format!("X{number}=1").as_str()]);
+        }
+        assert!(isupport.tokens.len() <= MAX_TOKENS);
+
+        // What is already known can still change, and room comes back.
+        isupport.apply(["CASEMAPPING=rfc1459"]);
+        assert_eq!(isupport.get("CASEMAPPING"), Some("rfc1459"));
+        isupport.apply(["-X0", "NETWORK=Example"]);
+        assert_eq!(isupport.network(), Some("Example"));
     }
 }

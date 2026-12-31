@@ -1017,3 +1017,42 @@ App Sandbox は入れていない。入れるとアプリのデータの置き�
 確認：サーバーの表示、設定の引き継ぎ、接続、通知の 4 点を見てもらうよう頼み、ユーザーが
 Mac でビルドして試して「問題なさそうです」と答えた（2026-12-31）。項目ごとの結果は聞いていない。
 Mac 上の作業環境ではファイルを書けず、`ServerListTests` に足した 2 件のテストは実行できていない。
+
+## D57 セキュリティ監査で見つかった中・低リスク 10 件の対策（2027-01-01、ユーザー承認）
+
+- 背景：2027-01-01 のコード全体の脆弱性・ライセンス監査で、致命的／高リスクの問題とライセンス違反は
+  無かったが、中リスク 3 件・低リスク 7 件の改善点が見つかった。認証情報の扱い（`sasl.rs`、
+  `config.rs`、`squircle-ffi/src/types.rs`）と `zeroize` の直接依存追加について方針を提示し、
+  ユーザーの承認を得て実装した
+- 決定：
+  - チャンネル名経由の `MODE` 引数注入の防止：`RankChange.outgoing` でチャンネル名も 1 語かつ
+    チャンネル記号始まりであることを検証し、`squircle-client` の `JOIN` 処理でも空白や制御文字を
+    含むチャンネル名を無視する
+  - 登録時の `PASS`／`AUTHENTICATE` 送信失敗の遮断と秘匿：`ConnectionSettings::into_parts()` で
+    ニックネーム・ユーザー名・実名・パスワード・アカウントの制御文字と、`server_password` の
+    送信文字コード適合性および 512 バイト上限を接続前に検証する。`squircle-engine` でセッション由来の
+    `PASS`／`AUTHENTICATE` 送信が失敗した場合は無認証のまま続行せず切断し、`SendFailed` イベント
+    （エンジンと FFI の双方）では `PASS`／`AUTHENTICATE` の引数を空にして秘匿する
+  - 大規模チャンネルでのメンバー更新負荷の削減：`Channel::members_by_rank` をバケット整列による
+    `O(N)` にし、`PART`／`QUIT` など追加・移動の無い差分は `O(1)`、1 人だけの追加・変更は
+    割り当てなしの 1 回走査で位置を求める。`apply_modes` の重複確認と `parse_tags` の鍵検索も
+    ハッシュ表で線形時間にした
+  - SASL PLAIN の NUL 拒否：`sasl::plain_response` でアカウントまたはパスワードに NUL を含む場合は
+    RFC 4616 §2 に従い拒否し、認証失敗として `QUIT` する
+  - パスワードのメモリ消去：`Cargo.lock` 内に既にある `zeroize`（Apache-2.0 OR MIT）を
+    `squircle-client`（D6 の例外として追加）と `squircle-ffi` の直接依存に加え、`Config`・`SaslPlain` の
+    破棄時、SASL PLAIN の一時バッファー、`into_parts()` のエラー経路と一時エンコードバッファーを
+    ゼロ消去する
+  - 接続確立中の送信待ち（`held`）に `MESSAGES_WAITING`（200 件）、再参加待ちチャンネル（`pending`）に
+    1,000 件の上限を置く
+  - 入力履歴（`InputHistory`）に `/msg` やパスワードらしい入力（送信拒否したものを含む）を残さない
+  - 暗号化しない接続での手打ちパスワード確認（`heldPasswords`）を単一枠ではなくキューにし、連続入力で
+    前の確認を上書きしない
+  - 表示名のサニタイズ強化：`DisplayText.singleLine` に `U+061C`・`U+200E`・`U+200F` を加え、
+    `DisplayText.safeName` をサイドバー、参加者一覧、下部ペイン、ウィンドウ題名、通知タイトル・送信者名に
+    適用する。`IncomingMessage.plain` で IRCv3 16 進色コード（`0x04`）と残余の非印字制御文字も除く
+  - ローカル保存の強化：`FileServerStorage.write` は最初から権限 `0600` で一時ファイルを作ってから
+    `rename` で原子的に置き換え、`KeychainVault` は `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` を
+    明示し、`EarlierDefaults.adopt` は Squircle の既知のキーだけを移行する
+- 結果：FFI の公開型・メソッド署名は変更なし。`Cargo.lock` に外部クレートやライセンスの追加は無い
+  （既存の `zeroize 1.9.2` への依存辺のみ追加）

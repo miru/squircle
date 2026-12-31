@@ -93,6 +93,9 @@ const EVENTS_QUEUED: usize = 256;
 /// How many messages may wait for their turn to be sent.
 const MESSAGES_WAITING: usize = 200;
 
+/// How many pending channels are tracked for automatic rejoin.
+const MAX_PENDING_CHANNELS: usize = 1_000;
+
 /// The stream of events from an engine.
 ///
 /// It holds a limited number of events. While it is full the engine does
@@ -358,7 +361,18 @@ async fn supervise<C, F, R, W>(
                 tokio::select! {
                     result = &mut attempt => break result,
                     command = commands.recv() => match command {
-                        Some(Command::Send(message)) => held.push(message),
+                        Some(Command::Send(message)) => {
+                            if held.len() < MESSAGES_WAITING {
+                                held.push(message);
+                            } else {
+                                let _ = events
+                                    .send(EngineEvent::SendFailed {
+                                        message: redact_for_event(message),
+                                        failure: SendFailure::TooMany,
+                                    })
+                                    .await;
+                            }
+                        }
                         Some(Command::Quit { .. }) | None => break 'engine Disconnect::Quit,
                     },
                     () = events.closed() => break 'engine Disconnect::Quit,
@@ -389,7 +403,7 @@ async fn supervise<C, F, R, W>(
                 for message in held {
                     let _ = events
                         .send(EngineEvent::SendFailed {
-                            message,
+                            message: redact_for_event(message),
                             failure: SendFailure::NotConnected,
                         })
                         .await;
@@ -437,7 +451,7 @@ async fn supervise<C, F, R, W>(
                 command = commands.recv() => match command {
                     Some(Command::Send(message)) => {
                         let _ = events.send(EngineEvent::SendFailed {
-                            message,
+                            message: redact_for_event(message),
                             failure: SendFailure::NotConnected,
                         }).await;
                     }
@@ -506,7 +520,7 @@ where
     let mut commands_open = true;
     let disconnect = 'session: {
         for message in session.start() {
-            if let Err(disconnect) = link.send(message).await {
+            if let Err(disconnect) = link.send_session(message).await {
                 break 'session disconnect;
             }
         }
@@ -549,7 +563,7 @@ where
                             }
                             replies.append(&mut rejoining);
                             for reply in replies {
-                                if let Err(disconnect) = link.send(reply).await {
+                                if let Err(disconnect) = link.send_session(reply).await {
                                     break 'session disconnect;
                                 }
                             }
@@ -674,7 +688,7 @@ fn note_channels(pending: &mut Vec<String>, message: &Message) {
             .iter()
             .position(|channel| channel.eq_ignore_ascii_case(name));
         match (joining, known) {
-            (true, None) => pending.push(name.to_owned()),
+            (true, None) if pending.len() < MAX_PENDING_CHANNELS => pending.push(name.to_owned()),
             (false, Some(position)) => {
                 pending.remove(position);
             }
@@ -708,6 +722,22 @@ fn joins(channels: &[String]) -> Vec<Message> {
 
 fn is_quit(message: &Message) -> bool {
     message.command.eq_ignore_ascii_case("QUIT")
+}
+
+/// Whether `message` carries authentication credentials that must never be
+/// leaked in diagnostic events or skipped silently during registration.
+fn is_secret(message: &Message) -> bool {
+    message.command.eq_ignore_ascii_case("PASS")
+        || message.command.eq_ignore_ascii_case("AUTHENTICATE")
+}
+
+/// Strips parameters from secret-bearing messages before reporting them in
+/// [`EngineEvent::SendFailed`].
+fn redact_for_event(mut message: Message) -> Message {
+    if is_secret(&message) {
+        message.params.clear();
+    }
+    message
 }
 
 /// The sending side as the loop sees it.
@@ -750,11 +780,42 @@ impl<W: AsyncWrite + Unpin> Link<'_, W> {
         Ok(())
     }
 
+    /// Sends one message produced by the session itself. If a credential
+    /// message (`PASS` or `AUTHENTICATE`) cannot be encoded or sent, the
+    /// connection is aborted rather than continuing without authentication.
+    async fn send_session(&mut self, message: Message) -> Result<(), Disconnect> {
+        let secret = is_secret(&message);
+        let sent = tokio::time::timeout(self.patience, self.sender.send(&message)).await;
+        let Ok(sent) = sent else {
+            return Err(Disconnect::TimedOut);
+        };
+        let failure = match sent {
+            Ok(()) => {
+                if is_quit(&message) && self.quit_deadline.is_none() {
+                    self.quit_deadline = Some(Instant::now() + QUIT_GRACE);
+                }
+                return Ok(());
+            }
+            Err(SendError::Io(error)) => return Err(Disconnect::Io(error)),
+            Err(SendError::Encode(error)) => SendFailure::Invalid(error),
+            Err(SendError::Unmappable(error)) => SendFailure::Unmappable(error),
+            Err(SendError::TooLong) => SendFailure::TooLong,
+        };
+        self.report(message, failure).await;
+        if secret {
+            return Err(Disconnect::Quit);
+        }
+        Ok(())
+    }
+
     /// Reports a message that is not going to be sent.
     async fn report(&mut self, message: Message, failure: SendFailure) {
         let _ = self
             .events
-            .send(EngineEvent::SendFailed { message, failure })
+            .send(EngineEvent::SendFailed {
+                message: redact_for_event(message),
+                failure,
+            })
             .await;
     }
 }
@@ -1891,5 +1952,112 @@ mod tests {
         }
         let _writer = talking.await.unwrap();
         drop(reader);
+    }
+
+    #[tokio::test]
+    async fn unsendable_registration_password_aborts_and_redacts_secret() {
+        let (client_side, server_side) = tokio::io::duplex(4096);
+        let (client_read, client_write) = tokio::io::split(client_side);
+        let (server_read, _server_write) = tokio::io::split(server_side);
+        let encoding = TextEncoding::legacy("iso-2022-jp").unwrap();
+
+        let mut config = Config::new("alice");
+        config.server_password = Some("secret☕".into());
+
+        let (_handle, mut commands, events_tx, mut events) = channels();
+        tokio::spawn(async move {
+            let receiver = Receiver::new(client_read, encoding);
+            let sender = Sender::new(client_write, encoding);
+            let ended = run(
+                receiver,
+                sender,
+                config,
+                &mut commands,
+                &events_tx,
+                Start::default(),
+            )
+            .await;
+            let _ = events_tx
+                .send(EngineEvent::Disconnected(ended.disconnect))
+                .await;
+        });
+
+        let mut seen_failed = false;
+        let mut disconnected = false;
+        while let Some(event) = events.recv().await {
+            match event {
+                EngineEvent::SendFailed { message, .. } => {
+                    assert_eq!(message.command, "PASS");
+                    assert!(
+                        message.params.is_empty(),
+                        "password leaked in SendFailed: {:?}",
+                        message.params
+                    );
+                    seen_failed = true;
+                }
+                EngineEvent::Disconnected(_) => {
+                    disconnected = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(seen_failed);
+        assert!(disconnected);
+
+        let mut received = String::new();
+        let mut reader = BufReader::new(server_read);
+        while reader.read_line(&mut received).await.unwrap() > 0 {}
+        assert!(
+            !received.contains("NICK"),
+            "continued registration: {received}"
+        );
+        assert!(
+            !received.contains("USER"),
+            "continued registration: {received}"
+        );
+    }
+
+    #[tokio::test]
+    async fn held_commands_while_connecting_are_bounded() {
+        let (handle, commands, events_tx, mut events) = channels();
+        let task = tokio::spawn(supervise(
+            || async {
+                std::future::pending::<
+                    Result<
+                        (
+                            Receiver<ReadHalf<DuplexStream>>,
+                            Sender<WriteHalf<DuplexStream>>,
+                        ),
+                        ConnectError,
+                    >,
+                >()
+                .await
+            },
+            Config::new("alice"),
+            Policy::default(),
+            commands,
+            events_tx,
+        ));
+
+        for number in 0..(MESSAGES_WAITING + 5) {
+            handle
+                .send(Message::new("PRIVMSG", ["#rust", &format!("m{number}")]))
+                .unwrap();
+        }
+
+        let mut too_many = 0;
+        for _ in 0..5 {
+            if let EngineEvent::SendFailed {
+                failure: SendFailure::TooMany,
+                ..
+            } = next(&mut events).await
+            {
+                too_many += 1;
+            }
+        }
+        assert_eq!(too_many, 5);
+        handle.quit(None).unwrap();
+        let _ = task.await;
     }
 }

@@ -136,12 +136,16 @@ public final class MessageNotifier {
         serverName: String?,
         hasKeyword: Bool = false
     ) -> MessageNotification {
-        let title = [message.page, serverName].compactMap { $0 }.joined(separator: " — ")
+        let pageTitle = DisplayText.safeName(message.page)
+        let senderName = DisplayText.safeName(message.sender)
+        let title = [pageTitle, serverName.map(DisplayText.safeName)]
+            .compactMap { $0 }
+            .joined(separator: " — ")
         let body: String
         if message.isAction {
-            body = "* \(message.sender) \(message.text)"
+            body = "* \(senderName) \(message.text)"
         } else if message.isChannel {
-            body = "\(message.sender): \(message.text)"
+            body = "\(senderName): \(message.text)"
         } else {
             // The title already names the sender.
             body = message.text

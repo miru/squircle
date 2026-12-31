@@ -191,10 +191,10 @@ private struct ActivityRow: View {
     private var line: AttributedString {
         var time = AttributedString(LineTime.clock(entry.time) + "  ")
         time.swiftUI.foregroundColor = colors.secondaryText
-        var place = AttributedString(entry.bufferName)
+        var place = AttributedString(DisplayText.safeName(entry.bufferName))
         place.swiftUI.foregroundColor = colors.accent ?? Color.accentColor
         place.swiftUI.font = font.weight(.semibold)
-        var server = AttributedString(serverName.map { " (\($0))" } ?? "")
+        var server = AttributedString(serverName.map { " (\(DisplayText.safeName($0)))" } ?? "")
         server.swiftUI.foregroundColor = colors.secondaryText
         var text = AttributedString("  " + entry.text)
         text.swiftUI.foregroundColor = colors.text

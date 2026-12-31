@@ -82,12 +82,16 @@ public struct KeychainVault: PasswordVault {
 
     public func setPassword(_ password: String, for id: UUID) throws {
         let secret = Data(password.utf8)
-        let change = [kSecValueData as String: secret]
+        let change: [String: Any] = [
+            kSecValueData as String: secret,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
         var status = SecItemUpdate(item(id) as CFDictionary, change as CFDictionary)
         if status == errSecItemNotFound {
             var new = item(id)
             new[kSecValueData as String] = secret
             new[kSecAttrLabel as String] = "Squircle server password"
+            new[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             status = SecItemAdd(new as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw VaultError(status: status) }

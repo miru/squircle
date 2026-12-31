@@ -145,7 +145,7 @@ private struct ServerRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Label {
-                Text(profile.displayName).fontWeight(.semibold)
+                Text(DisplayText.safeName(profile.displayName)).fontWeight(.semibold)
             } icon: {
                 Image(systemName: "server.rack")
             }
@@ -167,7 +167,7 @@ private struct BufferRow: View {
     let buffer: Buffer
 
     var body: some View {
-        Label(buffer.name, systemImage: icon)
+        Label(DisplayText.safeName(buffer.name), systemImage: icon)
             .foregroundStyle(dimmed ? Color.secondary : Color.primary)
             .badge(buffer.unread)
     }

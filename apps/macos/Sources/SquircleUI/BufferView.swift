@@ -115,7 +115,7 @@ struct BufferView: View {
     private var prompt: String {
         switch buffer.kind {
         case .server: settings.strings(.commandPrompt)
-        case .channel, .query: settings.strings.messagePrompt(for: buffer.name)
+        case .channel, .query: settings.strings.messagePrompt(for: DisplayText.safeName(buffer.name))
         }
     }
 
@@ -146,9 +146,12 @@ struct BufferView: View {
     private func send() {
         // Text that is too long to send stays, to be shortened.
         let line = input
+        let target = buffer.kind == .server ? "" : buffer.name
         if model.submit(line) {
             input = ""
-            history.add(line)
+            if !TypedPassword.shouldExcludeFromHistory(line, target: target) {
+                history.add(line)
+            }
         }
     }
 

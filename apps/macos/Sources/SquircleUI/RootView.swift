@@ -210,9 +210,10 @@ public struct RootView: View {
             return "Squircle"
         }
         let page = session.selected
-        let name = page.kind == .server ? profile.displayName : "\(page.name) (\(profile.displayName))"
+        let serverName = DisplayText.safeName(profile.displayName)
+        let name = page.kind == .server ? serverName : "\(DisplayText.safeName(page.name)) (\(serverName))"
         switch session.phase {
-        case .registered(let nick): return "\(name): \(nick)"
+        case .registered(let nick): return "\(name): \(DisplayText.safeName(nick))"
         case .connecting: return "\(name): \(settings.strings(.connecting))"
         case .waitingToReconnect: return "\(name): \(settings.strings(.waitingToReconnect))"
         case .idle, .disconnected: return "\(name): \(settings.strings(.notConnected))"

@@ -5,7 +5,8 @@ use std::time::Duration;
 use squircle_client::{AuthFailure, Config, Event, Member, Placed, SaslPlain};
 use squircle_engine::{Disconnect, EngineEvent, Policy, Reconnect};
 use squircle_net::{ConnectOptions, Rejected, Security, TextEncoding};
-use squircle_proto::{CaseMapping, Message, Source, Tag};
+use squircle_proto::{CaseMapping, MAX_MESSAGE_BYTES, Message, Source, Tag};
+use zeroize::Zeroize;
 
 /// Where to connect and who to be.
 #[derive(Clone, uniffi::Record)]
@@ -52,6 +53,22 @@ pub struct ConnectionSettings {
 fn whole_seconds(time: Duration) -> u32 {
     let seconds = time.as_secs() + u64::from(time.subsec_nanos() > 0);
     u32::try_from(seconds).unwrap_or(u32::MAX)
+}
+
+/// Whether `text` contains a NUL, CR or LF that cannot appear on an IRC line.
+fn contains_forbidden(text: &str) -> bool {
+    text.contains(['\0', '\r', '\n'])
+}
+
+/// Validates a single-word registration token (nickname or username).
+fn validate_single_token(value: &str, label: &str) -> Result<(), String> {
+    if contains_forbidden(value) {
+        return Err(format!("{label} contains a forbidden control character"));
+    }
+    if value.chars().any(char::is_whitespace) || value.starts_with(':') {
+        return Err(format!("{label} cannot contain spaces or start with ':'"));
+    }
+    Ok(())
 }
 
 /// The name of an encoding as given in the settings; UTF-8 when left empty.
@@ -117,13 +134,45 @@ impl ConnectionSettings {
 
     /// Splits the settings into what the transport and the session need.
     /// Returns a description of the problem when a setting is unusable.
-    pub(crate) fn into_parts(self) -> Result<(ConnectOptions, Config), String> {
-        if self.host.trim().is_empty() {
+    pub(crate) fn into_parts(mut self) -> Result<(ConnectOptions, Config), String> {
+        let result = self.validate_and_build();
+        if result.is_err() {
+            if let Some(password) = &mut self.server_password {
+                password.zeroize();
+            }
+            if let Some(account) = &mut self.account {
+                account.password.zeroize();
+            }
+        }
+        result
+    }
+
+    fn validate_and_build(&mut self) -> Result<(ConnectOptions, Config), String> {
+        let host = self.host.trim();
+        if host.is_empty() {
             return Err("the host is empty".to_owned());
         }
-        if self.nick.trim().is_empty() {
+        if contains_forbidden(host) {
+            return Err("the host contains a forbidden control character".to_owned());
+        }
+
+        let nick = self.nick.trim();
+        if nick.is_empty() {
             return Err("the nickname is empty".to_owned());
         }
+        validate_single_token(nick, "the nickname")?;
+        for alt in &self.alt_nicks {
+            if !alt.is_empty() {
+                validate_single_token(alt, "an alternate nickname")?;
+            }
+        }
+        if !self.username.trim().is_empty() {
+            validate_single_token(&self.username, "the username")?;
+        }
+        if contains_forbidden(&self.realname) {
+            return Err("the real name contains a forbidden control character".to_owned());
+        }
+
         let has_password = self
             .server_password
             .as_ref()
@@ -145,23 +194,54 @@ impl ConnectionSettings {
         let encoding = TextEncoding::sending_and_reading(sending, reading)
             .ok_or_else(|| format!("unusable text encodings: {sending}, {reading}"))?;
 
-        let mut options = ConnectOptions::tls(self.host.trim());
+        if let Some(password) = self.server_password.as_deref().filter(|p| !p.is_empty()) {
+            if contains_forbidden(password) {
+                return Err("the server password contains a forbidden control character".to_owned());
+            }
+            let mut line = Message::new("PASS", [password])
+                .encode()
+                .map_err(|_| "the server password cannot be sent as a valid IRC line".to_owned())?;
+            let encoded = encoding.encode(&line);
+            line.zeroize();
+            let mut encoded = encoded.map_err(|_| {
+                format!(
+                    "the server password has a character that {} cannot express",
+                    encoding.outgoing_name()
+                )
+            })?;
+            let len = encoded.len();
+            encoded.zeroize();
+            if len + 2 > MAX_MESSAGE_BYTES {
+                return Err("the server password is longer than the protocol allows".to_owned());
+            }
+        }
+
+        if let Some(account) = &self.account
+            && (contains_forbidden(&account.name) || contains_forbidden(&account.password))
+        {
+            return Err("the account credentials contain a forbidden control character".to_owned());
+        }
+
+        let mut options = ConnectOptions::tls(host);
         options.port = self.port;
         options.encoding = encoding;
         if !self.use_tls {
             options.security = Security::Plaintext;
         }
 
-        let mut config = Config::new(self.nick.trim());
-        config.alt_nicks = self.alt_nicks;
+        let mut config = Config::new(nick);
+        config.alt_nicks = std::mem::take(&mut self.alt_nicks);
         if !self.username.trim().is_empty() {
-            config.username = self.username;
+            config.username = std::mem::take(&mut self.username);
         }
         if !self.realname.trim().is_empty() {
-            config.realname = self.realname;
+            config.realname = std::mem::take(&mut self.realname);
         }
-        config.server_password = self.server_password.filter(|password| !password.is_empty());
-        config.sasl = self.account.map(|account| SaslPlain {
+        config.server_password = self
+            .server_password
+            .take()
+            .filter(|password| !password.is_empty());
+        config.sasl = self.account.take().map(|account| SaslPlain {
             account: account.name,
             password: account.password,
         });
@@ -491,10 +571,20 @@ impl ConnectionEvent {
             EngineEvent::Rejected(Rejected::Malformed { line, error }) => Self::UnusableLine {
                 description: format!("{error}: {line}"),
             },
-            EngineEvent::SendFailed { message, failure } => Self::SendFailed {
-                message: message.into(),
-                description: failure.to_string(),
-            },
+            EngineEvent::SendFailed {
+                mut message,
+                failure,
+            } => {
+                if message.command.eq_ignore_ascii_case("PASS")
+                    || message.command.eq_ignore_ascii_case("AUTHENTICATE")
+                {
+                    message.params.clear();
+                }
+                Self::SendFailed {
+                    message: message.into(),
+                    description: failure.to_string(),
+                }
+            }
             EngineEvent::Lost {
                 disconnect,
                 retry_in,
@@ -799,7 +889,7 @@ mod tests {
         assert_eq!(config.username, "al");
         assert_eq!(config.realname, "Alice Liddell");
         assert_eq!(config.server_password.as_deref(), Some("secret"));
-        assert_eq!(config.sasl.unwrap().account, "alice");
+        assert_eq!(config.sasl.as_ref().unwrap().account, "alice");
     }
 
     #[test]
@@ -902,6 +992,48 @@ mod tests {
                 ConnectionEvent::from_session(Event::CaseMappingChanged { mapping }),
                 Some(ConnectionEvent::NameCaseChanged { rule })
             );
+        }
+    }
+
+    #[test]
+    fn refuses_control_characters_and_unsendable_credentials() {
+        let mut bad_nick = settings();
+        bad_nick.nick = "alice\r\nQUIT".into();
+        assert!(bad_nick.into_parts().is_err());
+
+        let mut space_nick = settings();
+        space_nick.nick = "alice bob".into();
+        assert!(space_nick.into_parts().is_err());
+
+        let mut nul_account = settings();
+        nul_account.account = Some(Account {
+            name: "alice\0bob".into(),
+            password: "secret".into(),
+        });
+        let err = nul_account.into_parts().unwrap_err();
+        assert!(!err.contains("secret"));
+
+        let mut unmappable_pass = settings();
+        unmappable_pass.send_encoding = Some("iso-2022-jp".into());
+        unmappable_pass.server_password = Some("secret☕".into());
+        let err = unmappable_pass.into_parts().unwrap_err();
+        assert!(!err.contains("secret"));
+
+        let mut huge_pass = settings();
+        huge_pass.server_password = Some("x".repeat(600));
+        let err = huge_pass.into_parts().unwrap_err();
+        assert!(!err.contains("xxxx"));
+
+        let failed = ConnectionEvent::from_engine(EngineEvent::SendFailed {
+            message: Message::new("PASS", ["hunter2"]),
+            failure: squircle_engine::SendFailure::TooLong,
+        });
+        match failed {
+            Some(ConnectionEvent::SendFailed { message, .. }) => {
+                assert_eq!(message.command, "PASS");
+                assert!(message.params.is_empty());
+            }
+            other => panic!("unexpected {other:?}"),
         }
     }
 }

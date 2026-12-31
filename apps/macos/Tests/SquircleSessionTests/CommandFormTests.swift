@@ -96,6 +96,9 @@ import Testing
         for bad in ["a b", ":a", "a,b", ""] {
             #expect(RankChange.giveOperator.outgoing(channel: "#rust", nick: bad) == nil)
         }
+        for badChannel in ["#rust +o attacker", "#rust\u{7}", "#a,b", "bob", ""] {
+            #expect(RankChange.giveOperator.outgoing(channel: badChannel, nick: "bob") == nil)
+        }
     }
 
     @Test func ranksAreGivenAndTaken() {

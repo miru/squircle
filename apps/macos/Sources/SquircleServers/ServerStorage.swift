@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Where the list of saved servers is kept, as bytes.
@@ -83,14 +84,28 @@ public struct FileServerStorage: ServerStorage {
 
     public func write(_ data: Data) throws {
         let files = FileManager.default
+        let directory = url.deletingLastPathComponent()
         try files.createDirectory(
-            at: url.deletingLastPathComponent(),
+            at: directory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try data.write(to: url, options: .atomic)
-        // Addresses and nicknames are nobody else's business.
-        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        // Create the replacement file already restricted to the user (0600),
+        // then move it into place atomically so it is never readable by others.
+        let temp = directory.appendingPathComponent(".servers.\(UUID().uuidString).tmp")
+        guard files.createFile(
+            atPath: temp.path,
+            contents: data,
+            attributes: [.posixPermissions: 0o600]
+        ) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if Darwin.rename(temp.path, url.path) != 0 {
+            let code = errno
+            try? files.removeItem(at: temp)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
     }
 
     public func setAside() throws {

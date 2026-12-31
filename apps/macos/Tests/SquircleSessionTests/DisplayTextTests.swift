@@ -31,7 +31,7 @@ import Testing
     }
 
     @Test func charactersThatForceADirectionAreDropped() throws {
-        let forcing: [UInt32] = Array(0x202A...0x202E) + Array(0x2066...0x2069)
+        let forcing: [UInt32] = [0x061C, 0x200E, 0x200F] + Array(0x202A...0x202E) + Array(0x2066...0x2069)
         for value in forcing {
             let scalar = try #require(Unicode.Scalar(value))
             #expect(
@@ -39,5 +39,16 @@ import Testing
                 "\(String(value, radix: 16))"
             )
         }
+    }
+
+    @Test func safeNameStripsDirectionAndControlCharacters() {
+        #expect(DisplayText.safeName("#rust\u{202E}evil\u{7}\u{1B}") == "#rustevil")
+        #expect(DisplayText.safeName("alice\u{200F}\u{2028}bob") == "alice bob")
+        #expect(DisplayText.safeName("#日本語") == "#日本語")
+    }
+
+    @Test func plainStripsHexColorsAndRemainingControls() {
+        #expect(IncomingMessage.plain("\u{4}FF00AAhello\u{4}001122,334455 world") == "hello world")
+        #expect(IncomingMessage.plain("a\u{1}b\u{7}c\u{8}d\u{1B}e\u{7F}f") == "abcdef")
     }
 }

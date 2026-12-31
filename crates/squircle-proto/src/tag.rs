@@ -1,5 +1,7 @@
 //! IRCv3 message tags.
 
+use std::collections::HashMap;
+
 /// One message tag, such as `time=2026-01-01T00:00:00.000Z`.
 ///
 /// The value is stored unescaped. A tag without a value and a tag with an
@@ -28,15 +30,19 @@ impl Tag {
 /// key occurs more than once the final occurrence wins, as the spec asks.
 pub(crate) fn parse_tags(section: &str) -> Vec<Tag> {
     let mut tags: Vec<Tag> = Vec::new();
+    let mut positions: HashMap<&str, usize> = HashMap::new();
     for segment in section.split(';') {
         let (key, raw_value) = segment.split_once('=').unwrap_or((segment, ""));
         if key.is_empty() {
             continue;
         }
         let value = unescape(raw_value);
-        match tags.iter_mut().find(|tag| tag.key == key) {
-            Some(existing) => existing.value = value,
-            None => tags.push(Tag::new(key, value)),
+        match positions.get(key) {
+            Some(&index) => tags[index].value = value,
+            None => {
+                positions.insert(key, tags.len());
+                tags.push(Tag::new(key, value));
+            }
         }
     }
     tags

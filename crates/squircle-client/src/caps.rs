@@ -11,6 +11,11 @@ pub(crate) const WANTED: &[&str] = &["message-tags", "multi-prefix", "server-tim
 /// The capability that makes `AUTHENTICATE` available.
 pub(crate) const SASL: &str = "sasl";
 
+/// How many capabilities are remembered, offered or switched on. Servers
+/// have a few dozen; one that keeps naming new ones does not get to fill
+/// the memory.
+pub(crate) const MAX_CAPABILITIES: usize = 512;
+
 /// What the server offers and what is switched on.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Capabilities {
@@ -27,7 +32,9 @@ impl Capabilities {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (token, None),
             };
-            self.offered.insert(name.to_owned(), value);
+            if self.offered.len() < MAX_CAPABILITIES || self.offered.contains_key(name) {
+                self.offered.insert(name.to_owned(), value);
+            }
         }
     }
 
@@ -39,9 +46,10 @@ impl Capabilities {
                 Some(name) => {
                     self.enabled.remove(name);
                 }
-                None => {
+                None if self.enabled.len() < MAX_CAPABILITIES => {
                     self.enabled.insert(token.to_owned());
                 }
+                None => {}
             }
         }
     }
@@ -119,5 +127,26 @@ mod tests {
 
         caps.offer("sasl");
         assert!(caps.offers_sasl_plain());
+    }
+
+    #[test]
+    fn a_server_cannot_make_the_lists_grow_without_end() {
+        let mut caps = Capabilities::default();
+        caps.offer("sasl=PLAIN server-time");
+        for number in 0..MAX_CAPABILITIES * 4 {
+            caps.offer(&format!("vendor/cap-{number}=value"));
+            caps.acknowledge(&format!("vendor/cap-{number}"));
+        }
+        assert!(caps.offered.len() <= MAX_CAPABILITIES);
+        assert!(caps.enabled.len() <= MAX_CAPABILITIES);
+
+        // What is already known can still change, and room comes back.
+        caps.offer("sasl=EXTERNAL");
+        assert!(!caps.offers_sasl_plain());
+        caps.withdraw("vendor/cap-0");
+        caps.offer("batch");
+        caps.acknowledge("-vendor/cap-1 batch");
+        assert!(caps.is_offered("batch"));
+        assert!(caps.is_enabled("batch"));
     }
 }

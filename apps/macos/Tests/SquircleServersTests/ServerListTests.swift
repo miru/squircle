@@ -155,4 +155,40 @@ import Testing
         let list = ServerList(storage: FileServerStorage(url: url), vault: MemoryVault())
         #expect(list.problem?.contains("too large") == true)
     }
+
+    @Test func serversSavedByAnEarlierVersionAreCopiedOnce() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("squircle-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let earlier = FileServerStorage.earlier(home: folder.appendingPathComponent("home"))
+        #expect(earlier.url.path.hasSuffix("/home/Library/Application Support/Squircle/servers.json"))
+        let storage = FileServerStorage(url: folder.appendingPathComponent("container/Squircle/servers.json"))
+
+        // Nothing was saved before: nothing to copy.
+        #expect(try storage.adopt(from: earlier) == false)
+        #expect(try storage.read() == nil)
+
+        try ServerList(storage: earlier, vault: MemoryVault()).save(cafe)
+        #expect(try storage.adopt(from: earlier))
+        #expect(ServerList(storage: storage, vault: MemoryVault()).profiles == [cafe])
+        // The earlier file stays, for an older version of the app.
+        #expect(ServerList(storage: earlier, vault: MemoryVault()).profiles == [cafe])
+        let attributes = try FileManager.default.attributesOfItem(atPath: storage.url.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+
+        // What is saved here by now is not replaced.
+        try ServerList(storage: storage, vault: MemoryVault()).save(club)
+        #expect(try storage.adopt(from: earlier) == false)
+        #expect(ServerList(storage: storage, vault: MemoryVault()).profiles == [cafe, club])
+    }
+
+    @Test func aPlaceIsNotCopiedOntoItself() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("squircle-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let storage = FileServerStorage.earlier(home: folder)
+        try ServerList(storage: storage, vault: MemoryVault()).save(cafe)
+        #expect(try storage.adopt(from: FileServerStorage.earlier(home: folder)) == false)
+        #expect(ServerList(storage: storage, vault: MemoryVault()).profiles == [cafe])
+    }
 }

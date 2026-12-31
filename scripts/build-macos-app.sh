@@ -13,7 +13,8 @@
 # `actool` compiles the Icon Composer file apps/macos/Icon/AppIcon.icon, and
 # older versions cannot read it.
 #
-# The bundle is signed ad hoc, with the Hardened Runtime, and is not notarised. On another Mac, macOS
+# The bundle is signed ad hoc, with the Hardened Runtime and the App
+# Sandbox, and is not notarised. On another Mac, macOS
 # refuses to open it until its owner allows it in System Settings. To make
 # the file that is attached to a release, use scripts/package-macos-app.sh.
 #
@@ -68,13 +69,21 @@ cp "$root/LICENSE" "$bundle/Contents/Resources/LICENSE"
 
 # Hardened Runtime: macOS then refuses to load code into the app that was
 # not signed with it, and to let another program read or change its memory.
-# The app is one program with nothing loaded at run time, so it needs no
-# exception (no entitlements file).
-codesign --force --sign - --options runtime "$bundle"
+# App Sandbox (the entitlements file): the app reaches only its own folder
+# in ~/Library/Containers, the network as a client, and, to read once what
+# earlier versions saved, its two old places in the user's Library.
+entitlements="$app_src/Bundle/Squircle.entitlements"
+plutil -lint "$entitlements" >/dev/null
+codesign --force --sign - --options runtime --entitlements "$entitlements" "$bundle"
 codesign --verify --strict "$bundle"
-# An older codesign could leave the option out without saying so.
+# An older codesign could leave an option out without saying so.
 if ! codesign --display --verbose=2 "$bundle" 2>&1 | grep -q 'flags=.*runtime'; then
     echo "The bundle was signed without the Hardened Runtime." >&2
+    exit 1
+fi
+if ! codesign --display --entitlements - "$bundle" 2>/dev/null |
+    grep -q 'com.apple.security.app-sandbox'; then
+    echo "The bundle was signed without the App Sandbox." >&2
     exit 1
 fi
 

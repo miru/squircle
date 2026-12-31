@@ -36,6 +36,7 @@ public struct FileServerStorage: ServerStorage {
     }
 
     /// `Application Support/Squircle/servers.json` in the user's Library.
+    /// In the App Sandbox, macOS gives the app a Library of its own.
     public static func standard() -> FileServerStorage {
         let files = FileManager.default
         let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -45,6 +46,31 @@ public struct FileServerStorage: ServerStorage {
                 .appendingPathComponent("Squircle", isDirectory: true)
                 .appendingPathComponent("servers.json")
         )
+    }
+
+    /// Where the servers were saved by versions that did not run in the
+    /// App Sandbox: the same place, in the Library of the given home
+    /// folder.
+    public static func earlier(home: URL) -> FileServerStorage {
+        FileServerStorage(
+            url: home
+                .appendingPathComponent("Library/Application Support/Squircle", isDirectory: true)
+                .appendingPathComponent("servers.json")
+        )
+    }
+
+    /// Copies the servers saved at `earlier` to this place, when nothing
+    /// is saved here yet. What is at `earlier` stays as it is, so that an
+    /// older version of the app still finds it.
+    ///
+    /// - Returns: Whether anything was copied.
+    @discardableResult
+    public func adopt(from earlier: FileServerStorage) throws -> Bool {
+        guard earlier.url.standardizedFileURL != url.standardizedFileURL else { return false }
+        guard !FileManager.default.fileExists(atPath: url.path) else { return false }
+        guard let data = try earlier.read() else { return false }
+        try write(data)
+        return true
     }
 
     public func read() throws -> Data? {
